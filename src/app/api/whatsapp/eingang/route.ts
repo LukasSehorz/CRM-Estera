@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
  * verglichen); ohne gesetztes Geheimnis immer 403. Ausgewertet wird nur
  * STOPP/STOP/ABMELDEN/ABBESTELLEN: Die Nummer kommt auf die Sperrliste
  * (whatsapp_sperre). Andere Texte werden nicht gespeichert.
+ * Die Nachrichten nennen STOPP nicht mehr; wer es von sich aus schreibt, wird trotzdem gesperrt.
  * Nimmt JSON und normale Formulare an (eingangLesen).
  * Immer schnell antworten: seven bricht nach 5 Sekunden ab.
  */

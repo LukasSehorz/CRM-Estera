@@ -14,7 +14,9 @@
  *    Senden angelegt, so senden auch zwei gleichzeitige Läufe nie doppelt).
  *  - Scheitert die WhatsApp, geht einmal eine kurze SMS raus (SMS_LINK/SMS_DANKE).
  *    Ausnahme Schlüssel-/Rechtefehler: Reservierung freigeben, Lauf stoppen, keine SMS.
- *  - Wer STOPP schreibt, landet in whatsapp_sperre (/api/whatsapp/eingang).
+ *  - Die Nachrichten nennen STOPP nicht (Wunsch des Auftraggebers; der Widerrufsweg steht
+ *    in der Einwilligung des Formulars). Wer trotzdem von sich aus STOPP schreibt, landet
+ *    weiter in whatsapp_sperre (/api/whatsapp/eingang) und bekommt nichts mehr.
  *
  * RECHTLICHE SCHRANKE: Nachrichten gehen NUR an Leads aus Formularen in
  * LEAD_WHATSAPP_FORMULARE (deren Einwilligung WhatsApp nennt). Das prüft
@@ -69,16 +71,16 @@ const RESERVIERUNG_HAENGT_MIN = 10;
 
 /** Weg B, Vorlage LEAD_WHATSAPP_VORLAGE_LINK. {{1}} = Vorname. */
 export const TEXT_LINK =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum Vermögensaufbau über unsere Anzeige. Such dir hier gern einen Tag und eine Uhrzeit für unser Erstgespräch aus. Ich melde mich in jedem Fall auch noch kurz telefonisch bei dir. Schon gebucht? Dann ist alles erledigt. Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum Vermögensaufbau über unsere Anzeige. Such dir hier gern einen Tag und eine Uhrzeit für unser Erstgespräch aus. Ich melde mich in jedem Fall auch noch kurz telefonisch bei dir. Schon gebucht? Dann ist alles erledigt.";
 /** Knopf der Vorlage Weg B; Adresse in der Vorlage: <Calendly-Link>?utm_content={{1}}. */
 export const KNOPF_LINK = "Termin aussuchen";
 /** Weg A, Vorlage LEAD_WHATSAPP_VORLAGE_DANKE. {{1}} = Vorname, {{2}} = Tag, {{3}} = Uhrzeit. */
 export const TEXT_DANKE =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und für deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher trotzdem noch kurz telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft. Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und für deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher trotzdem noch kurz telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft.";
 
 /**
  * SMS-Ersatz: eigene, kurze Texte. Die SMS kommt mit Absenderkennung „ADVIS“, darauf
- * kann niemand antworten; deshalb ohne „Antworte mit STOPP“. Weg B mit Link bleibt in
+ * kann niemand antworten; STOPP steht (wie in den WhatsApp-Texten) nicht drin. Weg B mit Link bleibt in
  * zwei SMS-Teilen (306 Zeichen; ä/ö/ü/ß gehören zum normalen SMS-Zeichensatz).
  */
 export const SMS_LINK =
@@ -763,6 +765,8 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
 
 // ---------------------------------------------------------------------
 // Eingang: STOPP per WhatsApp (seven-Webhook „wa_mo“)
+// Die Texte weisen nicht mehr auf STOPP hin; die Sperre gilt trotzdem weiter für jeden,
+// der von sich aus STOPP (oder STOP, ABMELDEN, ABBESTELLEN) schreibt.
 // ---------------------------------------------------------------------
 
 const STOPP_WOERTER = new Set(["STOPP", "STOP", "ABMELDEN", "ABBESTELLEN"]);

@@ -400,3 +400,13 @@ test("kein Text sagt „rufe dich“ (Sebastian ruft jeden Lead an, nicht zum Te
     assert.doesNotMatch(text, /rufe dich/i, name);
   }
 });
+
+test("Vorlagen: kein Text beginnt oder endet mit einem Platzhalter, keiner nennt STOPP", () => {
+  for (const [name, text] of Object.entries({ TEXT_LINK, TEXT_DANKE, SMS_LINK, SMS_DANKE })) {
+    assert.doesNotMatch(text, /STOPP/i, name);
+    assert.doesNotMatch(text.trim(), /^\{\{\d+\}\}/, `${name} beginnt mit Platzhalter`);
+    assert.doesNotMatch(text.trim(), /\{\{\d+\}\}[.!?]?$/, `${name} endet mit Platzhalter`);
+  }
+  assert.ok(TEXT_LINK.endsWith("Schon gebucht? Dann ist alles erledigt."));
+  assert.ok(TEXT_DANKE.endsWith("wie das Gespräch abläuft."));
+});

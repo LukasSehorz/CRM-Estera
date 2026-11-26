@@ -13,6 +13,8 @@ Eintrag bekommt er automatisch eine WhatsApp:
 - Scheitert die WhatsApp, geht einmal eine kurze SMS raus (eigener Text, siehe unten).
 - Wer **STOPP** (oder STOP, ABMELDEN, ABBESTELLEN) per WhatsApp schreibt, bekommt
   nichts mehr.
+- Die Nachrichten nennen STOPP nicht mehr (Wunsch des Auftraggebers). Der Widerrufsweg
+  steht in der Einwilligung des Formulars; eine STOPP-Antwort wird weiter verarbeitet.
 
 **Rechtliche Schranke:** Nachrichten gehen nur an Leads aus Formularen, deren
 ID in `LEAD_WHATSAPP_FORMULARE` steht (die Einwilligung dort nennt WhatsApp).
@@ -86,8 +88,7 @@ Alle mit RLS an und ohne Policy (nur der Server liest und schreibt).
 > Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum
 > Vermögensaufbau über unsere Anzeige. Such dir hier gern einen Tag und eine
 > Uhrzeit für unser Erstgespräch aus. Ich melde mich in jedem Fall auch noch kurz
-> telefonisch bei dir. Schon gebucht? Dann ist alles erledigt. Keine Nachrichten
-> mehr gewünscht? Antworte mit STOPP.
+> telefonisch bei dir. Schon gebucht? Dann ist alles erledigt.
 
 Knopf: Typ „Website besuchen“, Beschriftung „Termin aussuchen“, dynamische Adresse
 `<Calendly-Link>?utm_content={{1}}`. Das CRM setzt als `{{1}}` die Meta-Lead-ID,
@@ -97,8 +98,12 @@ Knopf: Typ „Website besuchen“, Beschriftung „Termin aussuchen“, dynamisc
 
 > Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und für
 > deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher trotzdem noch kurz
-> telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft. Keine
-> Nachrichten mehr gewünscht? Antworte mit STOPP.
+> telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft.
+
+Beide Vorlagen enden auf normalem Text, nicht auf einem Platzhalter (Meta-Regel; im Test
+festgehalten). Sie nennen STOPP nicht mehr (Wunsch des Auftraggebers): Der Widerrufsweg
+steht in der Einwilligung des Formulars, und eine STOPP-Antwort wird weiter verarbeitet
+(Sperrliste `whatsapp_sperre`).
 
 Beispielwerte: {{1}} „Max“, {{2}} „Donnerstag, 3. Dezember“, {{3}} „14:30“.
 Der Wortlaut steht im Code an einer Stelle (`TEXT_LINK`, `TEXT_DANKE` in
@@ -106,8 +111,8 @@ Der Wortlaut steht im Code an einer Stelle (`TEXT_LINK`, `TEXT_DANKE` in
 
 ## SMS-Ersatz (eigene, kurze Texte)
 
-Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten, deshalb steht
-dort kein „Antworte mit STOPP“ (`SMS_LINK`, `SMS_DANKE`):
+Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten. STOPP steht
+wie in den WhatsApp-Texten nicht drin (`SMS_LINK`, `SMS_DANKE`):
 
 - Weg B: „Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir
   hier gern einen Termin für unser Erstgespräch aus, ich melde mich auch kurz telefonisch:
