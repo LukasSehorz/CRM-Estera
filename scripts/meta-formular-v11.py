@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Formular v11 für ADVIS aus v10 ableiten (neue Einwilligung mit WhatsApp, Dankeseite mit Calendly-Knopf).
 
-ACHTUNG: v11 ist schon angelegt (26.11.2026, Formular-ID 1804480824148431,
-LEAD_WHATSAPP_FORMULARE=1804480824148431). NICHT noch einmal mit --anlegen ausführen.
-Das Skript ist nur noch Vorlage für ein späteres v12 (z. B. mit --whatsapp-hinweis);
-dafür Namen und Texte vorher anpassen.
+ACHTUNG: v11 (1804480824148431, nicht mehr verwendet) und v12 (1843448996683167, aktuell,
+an allen 9 Anzeigen; LEAD_WHATSAPP_FORMULARE=1843448996683167) sind schon angelegt.
+NICHT noch einmal mit --anlegen ausführen. Das Skript ist nur noch Vorlage für spätere
+Fassungen (z. B. mit --whatsapp-hinweis); dafür Namen und Texte vorher anpassen.
 
 Standard ist ein TROCKENLAUF: liest v10 per GET und zeigt die Daten für v11. Es wird nichts gesendet.
 Anlegen nur mit  --anlegen --calendly https://calendly.com/…  (beides Pflicht).
@@ -180,7 +180,11 @@ def baue_v11(v10, calendly, whatsapp_hinweis=False, dauer=None):
     cc = v10.get("context_card")
     if cc and cc.get("id"):
         params["context_card_id"] = cc["id"]
-    if v10.get("follow_up_action_url"):
+    # Befund an v11: Der Knopf der Dankeseite folgt NICHT thank_you_page.website_url, sondern
+    # follow_up_action_url. Deshalb zeigt mit --calendly auch dieses Feld auf Calendly.
+    if calendly:
+        params["follow_up_action_url"] = calendly
+    elif v10.get("follow_up_action_url"):
         params["follow_up_action_url"] = v10["follow_up_action_url"]
     if v10.get("question_page_custom_headline"):
         params["question_page_custom_headline"] = v10["question_page_custom_headline"]

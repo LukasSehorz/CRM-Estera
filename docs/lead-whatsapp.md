@@ -80,7 +80,7 @@ Variablen für den Start:
 ```
 LEAD_WHATSAPP_AKTIV=1
 LEAD_WHATSAPP_KANAL=sms
-LEAD_WHATSAPP_FORMULARE=1804480824148431
+LEAD_WHATSAPP_FORMULARE=1843448996683167
 LEAD_WHATSAPP_TERMIN_URL=https://calendly.com/sebastian-meilbeck/vermoegensverwaltung-erstgespraech
 # optional, für die Dank-SMS:
 CALENDLY_TOKEN=…
@@ -191,10 +191,15 @@ der WhatsApp-Lauf nur Fehler im Ergebnis, der Lead-Abgleich läuft weiter.
 1. **Migration 0042** ausführen (`scripts/run-migration.mjs`), danach den Code bereitstellen.
    Ergebnis unter `whatsapp` in der Antwort von `/api/meta/sync` bzw. im Netlify-Log
    `[lead-whatsapp]` ansehen. Solange `LEAD_WHATSAPP_AKTIV` nicht `1` ist, wird nichts gesendet.
-2. **Formular v11** ist angelegt (26.11.2026, Formular-ID `1804480824148431`, noch in keiner
-   Anzeige): `LEAD_WHATSAPP_FORMULARE=1804480824148431`. Das Skript ist damit nur noch
-   Vorlage für ein späteres v12 (z. B. mit `--whatsapp-hinweis`); v11 nicht doppelt anlegen.
-   So entstand v11: **Formular v11** mit neuer Einwilligung (Telefon, E-Mail, SMS, WhatsApp) und
+2. **Formular v12** ist aktuell (Formular-ID `1843448996683167`, an allen 9 Anzeigen):
+   `LEAD_WHATSAPP_FORMULARE=1843448996683167`. v11 (`1804480824148431`, 26.11.2026) wird nicht
+   mehr verwendet. Befund an v11: Der Knopf der Dankeseite folgte nicht
+   `thank_you_page.website_url`, sondern dem Feld `follow_up_action_url` (Webseite). Bei v12
+   zeigen deshalb beide Felder auf Calendly; das Skript setzt mit `--calendly` jetzt beide.
+   Interne Testformulare: `2090800328229614` (Stand v11) und `2189464152455590` (Stand v12);
+   sie dürfen für Tests zusätzlich in `LEAD_WHATSAPP_FORMULARE` stehen (mit Komma getrennt).
+   Das Skript ist nur noch Vorlage für spätere Fassungen; v11/v12 nicht doppelt anlegen.
+   So entstanden v11/v12: **Formular** mit neuer Einwilligung (Telefon, E-Mail, SMS, WhatsApp) und
    Dankeseite mit Knopf „Jetzt Termin buchen“ zu Calendly anlegen. Skript:
    `python3 scripts/meta-formular-v11.py` (Trockenlauf zeigt nur die Daten; anlegen nur mit
    `--anlegen --calendly https://calendly.com/…`). Die Dankeseite sagt standardmäßig
