@@ -69,16 +69,12 @@ const RESERVIERUNG_HAENGT_MIN = 10;
 
 /** Weg B, Vorlage LEAD_WHATSAPP_VORLAGE_LINK. {{1}} = Vorname. */
 export const TEXT_LINK =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum Vermögensaufbau über unsere Anzeige. " +
-  "Such dir hier gern einen Tag und eine Uhrzeit aus, die dir am besten passen. Ich rufe dich dann zum vereinbarten Termin an. " +
-  "Schon gebucht? Dann ist alles erledigt. Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum Vermögensaufbau über unsere Anzeige. Such dir hier gern einen Tag und eine Uhrzeit für unser Erstgespräch aus. Ich melde mich in jedem Fall auch noch kurz telefonisch bei dir. Schon gebucht? Dann ist alles erledigt. Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
 /** Knopf der Vorlage Weg B; Adresse in der Vorlage: <Calendly-Link>?utm_content={{1}}. */
 export const KNOPF_LINK = "Termin aussuchen";
 /** Weg A, Vorlage LEAD_WHATSAPP_VORLAGE_DANKE. {{1}} = Vorname, {{2}} = Tag, {{3}} = Uhrzeit. */
 export const TEXT_DANKE =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und dafür, dass du dir gleich einen Termin gebucht hast: {{2}} um {{3}} Uhr. " +
-  "Ich rufe dich dann an. Wenn etwas dazwischenkommt, kannst du den Termin über die Bestätigungs-Mail von Calendly verschieben. " +
-  "Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und für deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher trotzdem noch kurz telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft. Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
 
 /**
  * SMS-Ersatz: eigene, kurze Texte. Die SMS kommt mit Absenderkennung „ADVIS“, darauf
@@ -86,9 +82,9 @@ export const TEXT_DANKE =
  * zwei SMS-Teilen (306 Zeichen; ä/ö/ü/ß gehören zum normalen SMS-Zeichensatz).
  */
 export const SMS_LINK =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir hier gern einen Termin aus, ich rufe dich dann an: {{link}}";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir hier gern einen Termin für unser Erstgespräch aus, ich melde mich auch kurz telefonisch: {{link}}";
 export const SMS_DANKE =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Buchung: {{2}} um {{3}} Uhr. Ich rufe dich dann an.";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.";
 
 export function fuelle(text: string, werte: string[]): string {
   return text.replace(/\{\{(\d)\}\}/g, (_, n: string) => werte[Number(n) - 1] ?? "");

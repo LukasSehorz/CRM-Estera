@@ -85,9 +85,9 @@ Alle mit RLS an und ohne Policy (nur der Server liest und schreibt).
 
 > Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum
 > Vermögensaufbau über unsere Anzeige. Such dir hier gern einen Tag und eine
-> Uhrzeit aus, die dir am besten passen. Ich rufe dich dann zum vereinbarten Termin
-> an. Schon gebucht? Dann ist alles erledigt. Keine Nachrichten mehr gewünscht?
-> Antworte mit STOPP.
+> Uhrzeit für unser Erstgespräch aus. Ich melde mich in jedem Fall auch noch kurz
+> telefonisch bei dir. Schon gebucht? Dann ist alles erledigt. Keine Nachrichten
+> mehr gewünscht? Antworte mit STOPP.
 
 Knopf: Typ „Website besuchen“, Beschriftung „Termin aussuchen“, dynamische Adresse
 `<Calendly-Link>?utm_content={{1}}`. Das CRM setzt als `{{1}}` die Meta-Lead-ID,
@@ -95,11 +95,10 @@ Knopf: Typ „Website besuchen“, Beschriftung „Termin aussuchen“, dynamisc
 
 **Weg A – `advis_termin_danke`** (erwartete Kategorie: Utility), Text:
 
-> Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und
-> dafür, dass du dir gleich einen Termin gebucht hast: {{2}} um {{3}} Uhr. Ich rufe
-> dich dann an. Wenn etwas dazwischenkommt, kannst du den Termin über die
-> Bestätigungs-Mail von Calendly verschieben. Keine Nachrichten mehr gewünscht?
-> Antworte mit STOPP.
+> Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und für
+> deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher trotzdem noch kurz
+> telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft. Keine
+> Nachrichten mehr gewünscht? Antworte mit STOPP.
 
 Beispielwerte: {{1}} „Max“, {{2}} „Donnerstag, 3. Dezember“, {{3}} „14:30“.
 Der Wortlaut steht im Code an einer Stelle (`TEXT_LINK`, `TEXT_DANKE` in
@@ -111,9 +110,13 @@ Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten, de
 dort kein „Antworte mit STOPP“ (`SMS_LINK`, `SMS_DANKE`):
 
 - Weg B: „Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir
-  hier gern einen Termin aus, ich rufe dich dann an: <Calendly-Link>?utm_content=<Lead-ID>“
-- Weg A: „Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Buchung: {{2}} um
-  {{3}} Uhr. Ich rufe dich dann an.“
+  hier gern einen Termin für unser Erstgespräch aus, ich melde mich auch kurz telefonisch:
+  <Calendly-Link>?utm_content=<Lead-ID>“
+- Weg A: „Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: {{2}}
+  um {{3}} Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.“
+
+Hintergrund: Sebastian ruft jeden Lead zusätzlich kurz an, ob gebucht oder nicht. Die
+Buchung zeigt nur echtes Interesse; deshalb sagt kein Text „ich rufe dich zum Termin an“.
 
 ## Fehler beim Schlüssel
 
@@ -137,9 +140,12 @@ der WhatsApp-Lauf nur Fehler im Ergebnis, der Lead-Abgleich läuft weiter.
    Dankeseite mit Knopf „Jetzt Termin buchen“ zu Calendly anlegen. Skript:
    `python3 scripts/meta-formular-v11.py` (Trockenlauf zeigt nur die Daten; anlegen nur mit
    `--anlegen --calendly https://calendly.com/…`). Die Dankeseite sagt standardmäßig
-   „Sonst meldet sich Sebastian telefonisch bei dir.“, damit v11 schon vor der Automatik live
-   gehen kann; erst mit `--whatsapp-hinweis` kündigt sie die WhatsApp an. Die Dauer steht nicht
-   fest im Text (die Terminart dauert derzeit 30 Minuten); `--dauer "30 Minuten"` fügt sie ein. Die neue
+   keinen WhatsApp-Hinweis, damit v11 schon vor der Automatik live gehen kann; erst mit
+   `--whatsapp-hinweis` kündigt sie die WhatsApp an. Die Dauer steht nicht
+   fest im Text (die Terminart dauert derzeit 30 Minuten); `--dauer "30 Minuten"` fügt sie
+   hinter „Erstgespräch“ ein. Standardtext: „Such dir jetzt direkt einen Termin für unser
+   Erstgespräch aus. Sebastian meldet sich in jedem Fall auch kurz telefonisch bei dir.“
+   `--whatsapp-hinweis` hängt „Du bekommst gleich auch eine WhatsApp von uns.“ an. Die neue
    Formular-ID in `LEAD_WHATSAPP_FORMULARE` eintragen und das Formular in den Anzeigen tauschen.
 3. **seven.io:** WhatsApp-Nummer verbinden, `LEAD_WHATSAPP_FROM` setzen. Am
    API-Schlüssel das Recht `waba` anhaken. Webhook für das Ereignis `wa_mo` auf
@@ -147,14 +153,19 @@ der WhatsApp-Lauf nur Fehler im Ergebnis, der Lead-Abgleich läuft weiter.
    **Methode „JSON“ wählen** (ein normales Formular nimmt der Eingang zur Not auch an).
 4. **Vorlagen:** die zwei Vorlagen oben mit exaktem Wortlaut einreichen, Freigabe
    durch Meta abwarten.
-5. **Calendly:** Personal Access Token erzeugen → `CALENDLY_TOKEN`. Im Termintyp die
-   Handynummer erfassen, damit die Zuordnung auch ohne gleiche E-Mail klappt. Das CRM liest
+5. **Calendly:** Personal Access Token erzeugen → `CALENDLY_TOKEN`. Die bestehende Terminart
+   „Vermögensverwaltung Erstgespräch“ (30 Minuten, Zoom) bleibt, wie sie ist. Sie fragt heute
+   **keine Handynummer** ab (Pflicht ist nur „Anrede“, dazu „Name des vermittelnden
+   Ansprechpartners“). **Empfehlung:** in dieser Terminart eine Pflichtfrage „Handynummer“
+   ergänzen. Sonst erkennt das CRM Buchungen über die Dankeseite nur an der E-Mail; Buchungen
+   über den WhatsApp-Knopf sind über die Lead-ID (`utm_content`) sicher zugeordnet. Das CRM liest
    die Nummer in dieser Reihenfolge: Terminform „Gastgeber ruft an“ (`location.type`
    `outbound_call`, die Nummer steht im Termin; nur bei 1:1-Terminen), sonst die
    SMS-Erinnerungsnummer, sonst die erste Antwort, die eine Telefonnummer ist. Andere
    Terminformen (Zoom, Adresse, „Teilnehmer ruft an“) zählen nicht als Telefon.
    `LEAD_WHATSAPP_TERMIN_URL` = Calendly-Link.
-   **Empfohlen:** `CALENDLY_TERMINART` auf die URI des Beratungstermins setzen. Die URI
+   **Empfohlen:** `CALENDLY_TERMINART` auf die URI der Terminart „Vermögensverwaltung
+   Erstgespräch“ setzen. Die URI
    steht in jedem Termin im Feld `event_type` oder kommt aus
    `GET https://api.calendly.com/event_types?user=<User-URI>` (Feld `uri`, z. B.
    `https://api.calendly.com/event_types/AAAA…`); die User-URI liefert `GET /users/me`.

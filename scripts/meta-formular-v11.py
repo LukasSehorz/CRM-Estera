@@ -5,9 +5,9 @@ Standard ist ein TROCKENLAUF: liest v10 per GET und zeigt die Daten für v11. Es
 Anlegen nur mit  --anlegen --calendly https://calendly.com/…  (beides Pflicht).
 
 Dankeseite: Standard ohne WhatsApp-Hinweis (v11 darf live gehen, bevor die Automatik
-an ist). Mit --whatsapp-hinweis lautet der zweite Satz „Du bekommst gleich auch eine
-WhatsApp von uns.“ – erst nutzen, wenn LEAD_WHATSAPP_AKTIV=1 ist.
-Die Dauer steht nicht im Text; --dauer "15 Minuten" fügt „(15 Minuten)“ hinter „Gespräch“ ein.
+an ist). --whatsapp-hinweis hängt „Du bekommst gleich auch eine WhatsApp von uns.“ als
+dritten Satz an – erst nutzen, wenn LEAD_WHATSAPP_AKTIV=1 ist.
+Die Dauer steht nicht im Text; --dauer "30 Minuten" fügt „(30 Minuten)“ hinter „Erstgespräch“ ein.
 
 Der Seiten-Token (META_PAGE_ACCESS_TOKEN) wird zur Laufzeit aus .env.development.local
 im CRM-Repo gelesen und nie ausgegeben.
@@ -27,9 +27,12 @@ EINWILLIGUNG = (
 )
 DANKE_TITEL = "Danke, deine Anfrage ist da."
 # Die Dauer steht nicht fest im Text (die Terminart dauert derzeit 30 Minuten); optional mit --dauer.
-DANKE_TEXT_ANFANG = "Such dir jetzt direkt einen Termin für ein kurzes Gespräch{dauer} aus. "
-DANKE_SATZ_OHNE_WA = "Sonst meldet sich Sebastian telefonisch bei dir."
-DANKE_SATZ_MIT_WA = "Du bekommst gleich auch eine WhatsApp von uns."
+# Sebastian ruft jeden Lead an, gebucht oder nicht.
+DANKE_TEXT = (
+    "Such dir jetzt direkt einen Termin für unser Erstgespräch{dauer} aus. "
+    "Sebastian meldet sich in jedem Fall auch kurz telefonisch bei dir."
+)
+DANKE_SATZ_MIT_WA = " Du bekommst gleich auch eine WhatsApp von uns."
 DANKE_KNOPF = "Jetzt Termin buchen"
 
 FELDER = [
@@ -150,8 +153,8 @@ def baue_v11(v10, calendly, whatsapp_hinweis=False, dauer=None):
     tp.pop("id", None)
     tp.update({
         "title": DANKE_TITEL,
-        "body": DANKE_TEXT_ANFANG.format(dauer=f" ({dauer.strip()})" if dauer and dauer.strip() else "")
-        + (DANKE_SATZ_MIT_WA if whatsapp_hinweis else DANKE_SATZ_OHNE_WA),
+        "body": DANKE_TEXT.format(dauer=f" ({dauer.strip()})" if dauer and dauer.strip() else "")
+        + (DANKE_SATZ_MIT_WA if whatsapp_hinweis else ""),
         "button_type": "VIEW_WEBSITE",
         "button_text": DANKE_KNOPF,
         "website_url": calendly or "<fehlt: --calendly https://calendly.com/…>",
@@ -178,7 +181,7 @@ def main():
     ap.add_argument("--roh", action="store_true", help="zusätzlich die gelesenen v10-Daten zeigen")
     ap.add_argument("--whatsapp-hinweis", action="store_true",
                     help="Dankeseite kündigt die WhatsApp an (erst wenn LEAD_WHATSAPP_AKTIV=1)")
-    ap.add_argument("--dauer", help='optional, z. B. "15 Minuten": steht dann in Klammern hinter „Gespräch“')
+    ap.add_argument("--dauer", help='optional, z. B. "30 Minuten": steht dann in Klammern hinter „Erstgespräch“')
     a = ap.parse_args()
 
     if a.anlegen and not (a.calendly and a.calendly.startswith("https://calendly.com/")):

@@ -1,6 +1,6 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { anrede, leadWhatsappLauf, smsText, type LaufSpeicher } from "@/lib/lead-whatsapp";
+import { SMS_DANKE, SMS_LINK, TEXT_DANKE, TEXT_LINK, anrede, leadWhatsappLauf, smsText, type LaufSpeicher } from "@/lib/lead-whatsapp";
 import { Attrappe } from "./attrappe";
 import { Attrappenserver, type Anfrage, type Antwort } from "./server";
 import { umgebung } from "./umgebung";
@@ -116,7 +116,7 @@ test("HTTP 400 → genau eine SMS mit Terminlink", async () => {
   const b = sms[0].body as { to: string; text: string };
   assert.equal(b.to, "+4915731234567");
   assert.match(b.text, /^Hey Max, hier ist Sebastian von ADVIS Finanz\./);
-  assert.match(b.text, /ich rufe dich dann an: https:\/\/calendly\.com\/advis\/termin\?utm_content=L1$/);
+  assert.match(b.text, /ich melde mich auch kurz telefonisch: https:\/\/calendly\.com\/advis\/termin\?utm_content=L1$/);
   assert.doesNotMatch(b.text, /STOPP/);
   const wa = db.zeilen.find((z) => z.kanal === "whatsapp")!;
   assert.equal(wa.status, "fehlgeschlagen");
@@ -173,7 +173,7 @@ test("SMS-Texte: ohne STOPP, Weg B mit 70 Zeichen Link höchstens 306 Zeichen", 
   assert.ok(b.length <= 306, `${b.length} Zeichen`);
   assert.doesNotMatch(b, /STOPP/);
   const a = smsText("termin_danke", [name, "Donnerstag, 3. Dezember", "14:30"], null, id)!;
-  assert.equal(a, `Hey ${name}, hier ist Sebastian von ADVIS Finanz. Danke für deine Buchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich rufe dich dann an.`);
+  assert.equal(a, `Hey ${name}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.`);
   assert.doesNotMatch(a, /STOPP/);
 });
 
@@ -393,4 +393,10 @@ test("zu alter Lead mit ungültiger Nummer → keine Übersprung-Zeilen", async 
   const r = await leadWhatsappLauf(db.lauf, jetzt);
   assert.equal(r.uebersprungen, 0);
   assert.equal(db.zeilen.length, 0);
+});
+
+test("kein Text sagt „rufe dich“ (Sebastian ruft jeden Lead an, nicht zum Termin)", () => {
+  for (const [name, text] of Object.entries({ TEXT_LINK, TEXT_DANKE, SMS_LINK, SMS_DANKE })) {
+    assert.doesNotMatch(text, /rufe dich/i, name);
+  }
 });
