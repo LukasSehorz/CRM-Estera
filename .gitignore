@@ -86,3 +86,6 @@ estera-abschlussmonate*
 .atest*.mjs
 
 .ttest*.mjs
+
+# Python-Zwischendateien (scripts/meta-formular-v11.py)
+__pycache__/

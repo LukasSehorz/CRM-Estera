@@ -141,7 +141,10 @@ der WhatsApp-Lauf nur Fehler im Ergebnis, der Lead-Abgleich läuft weiter.
 1. **Migration 0042** ausführen (`scripts/run-migration.mjs`), danach den Code bereitstellen.
    Ergebnis unter `whatsapp` in der Antwort von `/api/meta/sync` bzw. im Netlify-Log
    `[lead-whatsapp]` ansehen. Solange `LEAD_WHATSAPP_AKTIV` nicht `1` ist, wird nichts gesendet.
-2. **Formular v11** mit neuer Einwilligung (Telefon, E-Mail, SMS, WhatsApp) und
+2. **Formular v11** ist angelegt (26.11.2026, Formular-ID `1804480824148431`, noch in keiner
+   Anzeige): `LEAD_WHATSAPP_FORMULARE=1804480824148431`. Das Skript ist damit nur noch
+   Vorlage für ein späteres v12 (z. B. mit `--whatsapp-hinweis`); v11 nicht doppelt anlegen.
+   So entstand v11: **Formular v11** mit neuer Einwilligung (Telefon, E-Mail, SMS, WhatsApp) und
    Dankeseite mit Knopf „Jetzt Termin buchen“ zu Calendly anlegen. Skript:
    `python3 scripts/meta-formular-v11.py` (Trockenlauf zeigt nur die Daten; anlegen nur mit
    `--anlegen --calendly https://calendly.com/…`). Die Dankeseite sagt standardmäßig

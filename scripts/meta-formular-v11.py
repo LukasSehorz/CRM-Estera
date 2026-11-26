@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Formular v11 für ADVIS aus v10 ableiten (neue Einwilligung mit WhatsApp, Dankeseite mit Calendly-Knopf).
 
+ACHTUNG: v11 ist schon angelegt (26.11.2026, Formular-ID 1804480824148431,
+LEAD_WHATSAPP_FORMULARE=1804480824148431). NICHT noch einmal mit --anlegen ausführen.
+Das Skript ist nur noch Vorlage für ein späteres v12 (z. B. mit --whatsapp-hinweis);
+dafür Namen und Texte vorher anpassen.
+
 Standard ist ein TROCKENLAUF: liest v10 per GET und zeigt die Daten für v11. Es wird nichts gesendet.
 Anlegen nur mit  --anlegen --calendly https://calendly.com/…  (beides Pflicht).
 
@@ -72,7 +77,14 @@ def ruf(pfad, methode="GET", **p):
             e = json.load(x).get("error", {})
         except Exception:
             e = {}
-        return {"FEHLER": x.code, "meldung": e.get("message"), "code": e.get("code"), "sub": e.get("error_subcode")}
+        return {
+            "FEHLER": x.code,
+            "meldung": e.get("message"),
+            "code": e.get("code"),
+            "sub": e.get("error_subcode"),
+            "titel": e.get("error_user_title"),
+            "hinweis": e.get("error_user_msg"),
+        }
 
 
 def lies_v10():
@@ -93,8 +105,12 @@ def lies_v10():
 
 
 def frage_fuer_anlage(q):
-    """Fragen so übernehmen, wie Meta sie beim Anlegen erwartet (ohne interne IDs)."""
-    neu = {k: v for k, v in q.items() if k not in ("id",)}
+    """Fragen so übernehmen, wie Meta sie beim Anlegen erwartet (ohne interne IDs).
+
+    Ein „label“ erlaubt Meta nur bei eigenen Fragen (type CUSTOM); bei Standardfragen
+    (FIRST_NAME, LAST_NAME, PHONE, EMAIL …) lehnt Meta es ab (Fehler 100 / 1892063).
+    """
+    neu = {k: v for k, v in q.items() if k != "id" and not (k == "label" and q.get("type") != "CUSTOM")}
     if "options" in neu:
         neu["options"] = [{k: v for k, v in o.items() if k != "id"} for o in neu["options"]]
     return neu
