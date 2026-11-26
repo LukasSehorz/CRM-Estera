@@ -95,6 +95,10 @@ weil das CRM von Buchungen nichts weiß. Migration 0042 vorher ausführen (siehe
 **Antworten:** Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten.
 Eine STOPP-Antwort per SMS gibt es damit nicht; der Widerruf steht in der Einwilligung.
 
+## Sofort-Versand (LEAD_WHATSAPP_WARTEN_MIN=0)
+
+`LEAD_WHATSAPP_WARTEN_MIN=0` bedeutet: Sobald der Meta-Webhook den Lead angelegt hat (rund 13 Sekunden nach dem Eintrag), stößt er die Nachricht direkt für diesen Lead an (über `after()`, die Antwort an Meta wird dadurch nicht langsamer); alle Schranken (Schalter, Formular-Liste, Sperrliste, Altersgrenze, Nachtruhe für den Terminlink, Reservierung) gelten unverändert, und läuft gleichzeitig der 5-Minuten-Abgleich, geht trotzdem nur eine Nachricht raus. Folge: Calendly wird dabei nicht abgefragt, jeder bekommt zuerst den Terminlink, und wer danach über die Dankeseite bucht, bekommt mit gesetztem Calendly-Schlüssel beim nächsten Abgleich zusätzlich einmal die Dank-Nachricht, schnelle Bucher also zwei Nachrichten. Ein Wert von 2 bis 3 Minuten ist der Mittelweg: Der Lead hört schnell von uns, und wer gleich auf der Dankeseite bucht, bekommt meist nur den Dank (dann über den Abgleich, also spätestens 5 Minuten danach).
+
 ## Umgebungsvariablen (Netlify)
 
 | Name | Inhalt |
@@ -109,7 +113,7 @@ Eine STOPP-Antwort per SMS gibt es damit nicht; der Widerruf steht in der Einwil
 | LEAD_WHATSAPP_VORLAGE_DANKE | Vorlagenname Weg A (Standard `advis_termin_danke`) |
 | LEAD_WHATSAPP_SPRACHE | Sprache der Vorlagen (Standard `de`) |
 | LEAD_WHATSAPP_TERMIN_URL | Calendly-Adresse ohne Parameter, nur für den SMS-Ersatz von Weg B (z. B. `https://calendly.com/sebastian-meilbeck/vermoegensverwaltung-erstgespraech`) |
-| LEAD_WHATSAPP_WARTEN_MIN | Mindestalter des Leads in Minuten (Standard 5) |
+| LEAD_WHATSAPP_WARTEN_MIN | Mindestalter des Leads in Minuten (Standard 5; `0` = sofort nach dem Webhook, siehe unten) |
 | LEAD_WHATSAPP_MAX_ALTER_STD | Höchstalter für die erste Nachricht (Standard 12) |
 | LEAD_WHATSAPP_VON / LEAD_WHATSAPP_BIS | Versandfenster Weg B, volle Stunden Berlin (Standard 7 / 22) |
 | LEAD_WHATSAPP_KANAL | `whatsapp` (Standard) oder `sms` (Betriebsart SMS, siehe unten). Unbekannter Wert → `whatsapp`, mit Hinweis im Ergebnis |

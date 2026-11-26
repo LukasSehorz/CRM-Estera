@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { fetchLead, importLead } from "@/lib/meta-leads";
+import { leadWhatsappSofort, sofortAnstossSinnvoll } from "@/lib/lead-whatsapp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,6 +72,30 @@ export async function POST(req: NextRequest) {
       const lead = await fetchLead(id);
       const r = await importLead(lead);
       console.log(`[meta-webhook] Lead ${id}: ${r.status}`);
+      // Lead-Nachricht sofort anstoßen (nur neu angelegt und Wartezeit erreicht, z. B.
+      // LEAD_WHATSAPP_WARTEN_MIN=0). Technik: after() aus next/server (Next 15.1+ stabil).
+      // Die Arbeit startet erst NACH der Antwort an Meta, die 200 kommt also nicht später
+      // (Meta wiederholt bei langsamen/fehlenden Antworten). Auf Netlify verbindet
+      // @netlify/plugin-nextjs (5.15) after() mit context.waitUntil, die Funktion läuft
+      // also weiter, bis der Versand fertig ist. Ein await hier würde die Antwort um den
+      // seven-Aufruf verzögern. Fehler werden gefangen; den Lead übernimmt sonst der
+      // 5-Minuten-Abgleich, die Reservierung verhindert doppelten Versand.
+      if (r.status === "angelegt" && sofortAnstossSinnvoll(lead.created_time)) {
+        try {
+          after(async () => {
+            try {
+              const w = await leadWhatsappSofort(id);
+              if (w.gesendetLink || w.gesendetDanke || w.smsLink || w.smsDanke || w.fehler.length) {
+                console.log("[lead-whatsapp] (Webhook)", JSON.stringify(w));
+              }
+            } catch (e) {
+              console.error("[lead-whatsapp] Sofort-Anstoß fehlgeschlagen:", (e as Error).message);
+            }
+          });
+        } catch (e) {
+          console.error("[lead-whatsapp] Sofort-Anstoß nicht angemeldet:", (e as Error).message);
+        }
+      }
     } catch (e) {
       console.error(`[meta-webhook] Lead ${id} nicht importiert:`, (e as Error).message);
     }

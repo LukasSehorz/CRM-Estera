@@ -798,9 +798,42 @@ async function nachfassen(k: Kontext) {
 }
 
 /**
- * Ein Durchgang (aus /api/meta/sync, alle 5 Min.). Ohne Speicher: Supabase (Service-Role).
+ * Lohnt ein Sofort-Anstoß direkt nach dem Webhook-Import? Nur wenn die Automatik an ist und der
+ * Lead die Wartezeit schon erreicht hat (bei LEAD_WHATSAPP_WARTEN_MIN=0 immer). Sonst bliebe der
+ * Anstoß ohnehin bei „warten“ hängen; dann übernimmt der 5-Minuten-Abgleich wie bisher.
  */
-export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date()): Promise<WaLaufErgebnis> {
+export function sofortAnstossSinnvoll(
+  leadCreatedAt: string | undefined,
+  jetzt = new Date(),
+  c: WaConfig = waConfig(),
+): boolean {
+  if (!c.aktiv || c.formulare.size === 0) return false;
+  if (c.wartenMin === 0) return true;
+  const t = leadCreatedAt ? new Date(leadCreatedAt).getTime() : NaN;
+  return Number.isFinite(t) && (jetzt.getTime() - t) / 60_000 >= c.wartenMin;
+}
+
+/**
+ * Gezielter Durchgang für genau einen frisch importierten Lead (aus dem Meta-Webhook).
+ * Gleiche Entscheidung und Schranken wie der Abgleich; Calendly wird dabei NICHT abgefragt
+ * (ein Lead kann Sekunden nach dem Eintrag noch nicht gebucht haben, gespeicherte Buchungen
+ * zählen trotzdem), Zustellprüfung und Aufräumen bleiben beim 5-Minuten-Abgleich. Laufen
+ * Anstoß und Abgleich gleichzeitig, verhindert die Reservierung (Lead/Art/Kanal eindeutig)
+ * einen Doppelversand: der zweite bekommt den Konflikt und sendet nicht.
+ */
+export function leadWhatsappSofort(metaLeadId: string, speicher?: LaufSpeicher, jetzt = new Date()) {
+  return leadWhatsappLauf(speicher, jetzt, { metaLeadId });
+}
+
+/**
+ * Ein Durchgang (aus /api/meta/sync, alle 5 Min.). Ohne Speicher: Supabase (Service-Role).
+ * Mit `nur` nur für diesen einen Lead (siehe leadWhatsappSofort).
+ */
+export async function leadWhatsappLauf(
+  speicher?: LaufSpeicher,
+  jetzt = new Date(),
+  nur?: { metaLeadId: string },
+): Promise<WaLaufErgebnis> {
   const c = waConfig();
   const erg: WaLaufErgebnis = {
     aktiv: c.aktiv,
@@ -825,9 +858,9 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
     return erg;
   }
 
-  // Calendly läuft auch ohne WhatsApp: Buchungen landen beim Berater.
+  // Calendly läuft auch ohne WhatsApp: Buchungen landen beim Berater. Nicht im Sofort-Anstoß.
   try {
-    erg.calendly = await calendlyAbgleich(sp.calendly, jetzt);
+    if (!nur) erg.calendly = await calendlyAbgleich(sp.calendly, jetzt);
   } catch (e) {
     erg.calendly = {
       zustand: "fehler",
@@ -852,14 +885,16 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
   const k: Kontext = { sp: sp.wa, c, jetzt, erg, sendungen: 0, waGestoppt: false, terminUrlGemeldet: false };
   const sende = c.kanal === "sms" ? sendenSms : senden;
   try {
-    await nachfassen(k);
+    if (!nur) await nachfassen(k);
   } catch (e) {
     erg.fehler.push(`Nachfassen: ${(e as Error).message}`);
   }
 
   try {
     const seit = new Date(jetzt.getTime() - (c.maxAlterStd * 3600_000 + BUCHUNG_NACH_LEAD_TAGE * 86400_000)).toISOString();
-    const kandidaten = await sp.wa.kandidaten(seit, [...c.formulare]);
+    const kandidaten = (await sp.wa.kandidaten(seit, [...c.formulare])).filter(
+      (x) => !nur || x.meta_lead_id === nur.metaLeadId,
+    );
     if (kandidaten.length === 0) return erg;
     const zeilen = await sp.wa.zeilen(kandidaten.map((x) => x.meta_lead_id));
     const proLead = new Map<string, WaZeile[]>();
@@ -867,7 +902,12 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
     const buchungen = await sp.wa.buchungen(kandidaten.map((x) => x.id));
     const nummern = kandidaten.map((x) => normalisiereTelefon(x.telefon)).filter((x): x is string => !!x);
     const gesperrt = await sp.wa.gesperrt([...new Set(nummern)]);
-    const zustand: CalendlyZustand = erg.calendly?.zustand ?? "fehler";
+    // Sofort-Anstoß: Calendly nicht abgefragt; mit Token „ok“ (nur gespeicherte Buchungen), sonst „aus“.
+    const zustand: CalendlyZustand = nur
+      ? process.env.CALENDLY_TOKEN
+        ? "ok"
+        : "aus"
+      : (erg.calendly?.zustand ?? "fehler");
 
     for (const kontakt of [...kandidaten].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
       if (k.sendungen >= MAX_SENDUNGEN || k.waGestoppt) break;
