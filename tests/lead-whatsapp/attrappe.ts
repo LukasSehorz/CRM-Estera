@@ -46,6 +46,7 @@ export class Attrappe {
       id: this.id(),
       invitee_uri: `inv-${this.n}`,
       event_uri: `ev-${this.n}`,
+      event_type: null,
       gebucht_at: this.uhr().toISOString(),
       name: null,
       email: null,
@@ -80,6 +81,9 @@ export class Attrappe {
         this.zeilen.push({ ...z, id, created_at: this.uhr().toISOString() });
         return id;
       },
+      freigeben: async (id) => {
+        this.zeilen = this.zeilen.filter((x) => !(x.id === id && x.status === "reserviert"));
+      },
       aendern: async (id, patch) => {
         const z = this.zeilen.find((x) => x.id === id);
         if (z) Object.assign(z, patch);
@@ -102,7 +106,15 @@ export class Attrappe {
         if (this.buchungen.some((x) => x.invitee_uri === b.invitee_uri)) return;
         this.buchungen.push({ ...b, id: this.id(), created_at: this.uhr().toISOString() });
       },
-      aktiveAb: async (ab) => this.buchungen.filter((b) => b.status === "active" && b.start_time >= ab),
+      aktiveAb: async (ab, arten) =>
+        this.buchungen.filter(
+          (b) => b.status === "active" && b.start_time >= ab && (!arten || (!!b.event_type && arten.includes(b.event_type))),
+        ),
+      aufraeumen: async (vor) => {
+        const vorher = this.buchungen.length;
+        this.buchungen = this.buchungen.filter((b) => !(!b.contact_id && b.created_at < vor));
+        return vorher - this.buchungen.length;
+      },
       ohneKontakt: async (seit) => this.buchungen.filter((b) => !b.contact_id && b.created_at >= seit).map((b) => ({ ...b })),
       aendern: async (id, patch) => {
         const b = this.buchungen.find((x) => x.id === id);

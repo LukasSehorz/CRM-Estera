@@ -154,3 +154,13 @@ test("nächstes Fenster: 23 Uhr → 7 Uhr am Folgetag, auch über Monatsende und
   // Früh am Morgen → gleicher Tag 7 Uhr
   assert.equal(naechstesFenster(new Date("2026-12-15T03:00:00Z"), 7, 22).toISOString(), "2026-12-15T06:00:00.000Z");
 });
+
+test("Reihenfolge: zu alter Lead mit ungültiger oder gesperrter Nummer → keine Übersprung-Zeilen", () => {
+  const alt = { created_at: "2026-07-13T08:00:00Z", meta_formular_id: "form-v11", telefon: "123" };
+  const d = entscheide({ ...e({}), lead: alt });
+  assert.equal(d.aktion, "nichts");
+  assert.equal(d.grund, "Lead zu alt");
+  assert.equal(d.ueberspringen, undefined);
+  const g = entscheide({ ...e({}), lead: { ...alt, telefon: "+4915731234567" }, gesperrt: true });
+  assert.equal(g.ueberspringen, undefined);
+});

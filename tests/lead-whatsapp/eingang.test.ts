@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { whatsappEingang } from "@/lib/lead-whatsapp";
+import { eingangLesen, whatsappEingang } from "@/lib/lead-whatsapp";
 import { Attrappe } from "./attrappe";
 import { umgebung } from "./umgebung";
 
@@ -43,4 +43,26 @@ test("normaler Text oder anderes Ereignis sperrt nicht", async () => {
   assert.equal((await whatsappEingang("geheim-123", "kein objekt", db.wa)).gesperrt, false);
   assert.equal(db.sperre.size, 0);
   assert.equal(db.timeline.length, 0);
+});
+
+test("Webhook als Formular statt JSON", async () => {
+  const db = new Attrappe(uhr);
+  const form1 = new URLSearchParams({ webhook_event: "wa_mo", "data[sender]": "4915731234567", "data[text]": "STOPP" }).toString();
+  assert.equal((await whatsappEingang("geheim-123", eingangLesen(form1), db.wa)).gesperrt, true);
+  const form2 = new URLSearchParams({ webhook_event: "wa_mo", sender: "436641234567", text: "stop" }).toString();
+  assert.equal((await whatsappEingang("geheim-123", eingangLesen(form2), db.wa)).gesperrt, true);
+  const form3 = new URLSearchParams({ webhook_event: "wa_mo", data: JSON.stringify({ sender: "41791234567", text: "Abmelden" }) }).toString();
+  assert.equal((await whatsappEingang("geheim-123", eingangLesen(form3), db.wa)).gesperrt, true);
+  assert.deepEqual([...db.sperre.keys()].sort(), ["+41791234567", "+436641234567", "+4915731234567"]);
+  const normal = new URLSearchParams({ webhook_event: "wa_mo", "data[sender]": "4915700000000", "data[text]": "Hallo" }).toString();
+  assert.equal((await whatsappEingang("geheim-123", eingangLesen(normal), db.wa)).gesperrt, false);
+});
+
+test("eingangLesen: JSON zuerst, leer → null", () => {
+  assert.deepEqual(eingangLesen(JSON.stringify(wa("STOPP"))), wa("STOPP"));
+  assert.equal(eingangLesen(""), null);
+  assert.deepEqual(eingangLesen("webhook_event=wa_mo&data%5Bsender%5D=49157&data%5Btext%5D=Hi"), {
+    webhook_event: "wa_mo",
+    data: { sender: "49157", text: "Hi" },
+  });
 });

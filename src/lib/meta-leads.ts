@@ -28,6 +28,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendeLeadSms, smsNachfassen, supabaseSpeicher } from "@/lib/lead-sms";
+import { mitSpaltenErsatz } from "@/lib/db-fehler";
 
 type Admin = SupabaseClient<Database>;
 type Bereich = Database["public"]["Enums"]["bereich_enum"];
@@ -237,32 +238,34 @@ export async function importLead(
   const p = parseFieldData(lead.field_data, form);
   const formular = form.name;
 
-  const { data: neu, error } = await admin
-    .from("contacts")
-    .upsert(
-      {
-        vorname: p.vorname,
-        nachname: p.nachname,
-        email: p.email,
-        telefon: p.telefon,
-        berater_id: beraterId,
-        status: "Neu",
-        leadquelle: lead.platform === "ig" ? "Instagram" : "Facebook",
-        interesse: interesseAusEnv(),
-        meta_lead_id: lead.id,
-        meta_kampagne: lead.campaign_name ?? null,
-        meta_anzeige: lead.ad_name ?? null,
-        meta_formular: formular,
-        // Entscheidet über die Lead-WhatsApp (nur freigegebene Formulare, lead-whatsapp.ts).
-        meta_formular_id: lead.form_id ?? null,
-        created_at: lead.created_time
-          ? new Date(lead.created_time).toISOString()
-          : undefined,
-      },
-      { onConflict: "meta_lead_id", ignoreDuplicates: true },
-    )
-    .select("id")
-    .maybeSingle();
+  const kontakt: Database["public"]["Tables"]["contacts"]["Insert"] = {
+    vorname: p.vorname,
+    nachname: p.nachname,
+    email: p.email,
+    telefon: p.telefon,
+    berater_id: beraterId,
+    status: "Neu",
+    leadquelle: lead.platform === "ig" ? "Instagram" : "Facebook",
+    interesse: interesseAusEnv(),
+    meta_lead_id: lead.id,
+    meta_kampagne: lead.campaign_name ?? null,
+    meta_anzeige: lead.ad_name ?? null,
+    meta_formular: formular,
+    // Entscheidet über die Lead-WhatsApp (nur freigegebene Formulare, lead-whatsapp.ts).
+    meta_formular_id: lead.form_id ?? null,
+    created_at: lead.created_time ? new Date(lead.created_time).toISOString() : undefined,
+  };
+  // Läuft der Code schon, bevor Migration 0042 in der Datenbank ist, fehlt die Spalte
+  // meta_formular_id: dann einmal ohne sie anlegen, damit kein Lead verloren geht.
+  const { data: neu, error } = await mitSpaltenErsatz("meta_formular_id", (ohne) => {
+    const zeile = { ...kontakt };
+    if (ohne) delete zeile.meta_formular_id;
+    return admin
+      .from("contacts")
+      .upsert(zeile, { onConflict: "meta_lead_id", ignoreDuplicates: true })
+      .select("id")
+      .maybeSingle();
+  });
 
   if (error) throw new Error(`Kontakt anlegen fehlgeschlagen: ${error.message}`);
   // ignoreDuplicates: parallel schon angelegt (Webhook + Abgleich zugleich).

@@ -1,6 +1,6 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { leadWhatsappLauf } from "@/lib/lead-whatsapp";
+import { anrede, leadWhatsappLauf, smsText, type LaufSpeicher } from "@/lib/lead-whatsapp";
 import { Attrappe } from "./attrappe";
 import { Attrappenserver, type Anfrage, type Antwort } from "./server";
 import { umgebung } from "./umgebung";
@@ -116,7 +116,8 @@ test("HTTP 400 → genau eine SMS mit Terminlink", async () => {
   const b = sms[0].body as { to: string; text: string };
   assert.equal(b.to, "+4915731234567");
   assert.match(b.text, /^Hey Max, hier ist Sebastian von ADVIS Finanz\./);
-  assert.match(b.text, /Termin aussuchen: https:\/\/calendly\.com\/advis\/termin\?utm_content=L1$/);
+  assert.match(b.text, /ich rufe dich dann an: https:\/\/calendly\.com\/advis\/termin\?utm_content=L1$/);
+  assert.doesNotMatch(b.text, /STOPP/);
   const wa = db.zeilen.find((z) => z.kanal === "whatsapp")!;
   assert.equal(wa.status, "fehlgeschlagen");
   assert.equal(wa.erledigt, true);
@@ -131,16 +132,67 @@ test("HTTP 400 → genau eine SMS mit Terminlink", async () => {
   assert.equal(srv.nur("/api/waba/messages").length, 1);
 });
 
-test("Code 902 (Rechte) → kein SMS-Ersatz, Fehler gemeldet", async () => {
+test("Code 902 (Rechte) → Lead nicht verbraucht, Lauf stoppt, nächster Lauf sendet", async () => {
   const db = new Attrappe(uhr);
   neuerLead(db);
+  db.kontakt({ meta_lead_id: "L2", created_at: new Date(jetzt.getTime() - 7 * min).toISOString(), telefon: "+4915799999999" });
+  db.kontakt({ meta_lead_id: "L3", created_at: new Date(jetzt.getTime() - 8 * min).toISOString(), telefon: "+4915788888888" });
   waAntwort = () => ({ json: { success: "902" } });
   const r = await leadWhatsappLauf(db.lauf, jetzt);
-  assert.equal(srv.nur("/api/sms").length, 0);
-  assert.equal(r.smsErsatz, 0);
+  assert.equal(srv.nur("/api/waba/messages").length, 1, "genau eine Anfrage trotz drei Kandidaten");
+  assert.equal(srv.nur("/api/sms").length, 0, "kein SMS-Ersatz");
+  assert.equal(db.zeilen.length, 0, "keine Zeile bleibt zurück");
   assert.equal(r.fehler.length, 1);
   assert.match(r.fehler[0], /Code 902/);
-  assert.equal(db.zeilen[0].erledigt, true);
+  // Schlüssel repariert: nächster Lauf schreibt alle drei an.
+  waAntwort = () => ({ json: { success: "100", messages: [{ id: `wa-${srv.nur("/api/waba/messages").length}`, success: true }] } });
+  jetzt = new Date(jetzt.getTime() + 5 * min);
+  const r2 = await leadWhatsappLauf(db.lauf, jetzt);
+  assert.equal(r2.gesendetLink, 3);
+  assert.equal(r2.fehler.length, 0);
+});
+
+test("HTTP 401 zählt auch als Schlüsselfehler", async () => {
+  const db = new Attrappe(uhr);
+  neuerLead(db);
+  waAntwort = () => ({ status: 401, json: { error_message: "unauthorized" } });
+  await leadWhatsappLauf(db.lauf, jetzt);
+  assert.equal(db.zeilen.length, 0);
+  assert.equal(srv.nur("/api/sms").length, 0);
+});
+
+test("SMS-Texte: ohne STOPP, Weg B mit 70 Zeichen Link höchstens 306 Zeichen", () => {
+  const basis = "https://calendly.com/advis-finanz/beratung-15-min-x"; // + ?utm_content=<ID>
+  const id = "1".repeat(70 - basis.length - "?utm_content=".length);
+  const link = `${basis}?utm_content=${id}`;
+  assert.equal(link.length, 70);
+  const name = anrede("Maximiliane-Sophie-Charlotte von Hohenberg-X");
+  assert.equal(name.length, 40);
+  const b = smsText("termin_link", [name], basis, id)!;
+  assert.ok(b.endsWith(link));
+  assert.ok(b.length <= 306, `${b.length} Zeichen`);
+  assert.doesNotMatch(b, /STOPP/);
+  const a = smsText("termin_danke", [name, "Donnerstag, 3. Dezember", "14:30"], null, id)!;
+  assert.equal(a, `Hey ${name}, hier ist Sebastian von ADVIS Finanz. Danke für deine Buchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich rufe dich dann an.`);
+  assert.doesNotMatch(a, /STOPP/);
+});
+
+test("Speicher wirft bei jedem Aufruf (Tabellen fehlen) → Lauf wirft nicht", async () => {
+  process.env.CALENDLY_TOKEN = "t";
+  process.env.CALENDLY_API_BASE = srv.basis;
+  process.env.CALENDLY_USER_URI = "https://api.calendly.com/users/U1";
+  srv.regeln.unshift((a) => (a.pfad === "/scheduled_events" ? { json: { collection: [{ uri: "https://api.calendly.com/scheduled_events/E1", start_time: TERMIN }], pagination: {} } } : undefined));
+  const kaputt = <T extends object>(): T =>
+    new Proxy({} as T, {
+      get: () => async () => {
+        throw new Error('relation "public.meta_lead_whatsapp" does not exist');
+      },
+    });
+  const sp: LaufSpeicher = { wa: kaputt(), calendly: kaputt() };
+  const r = await leadWhatsappLauf(sp, jetzt);
+  assert.ok(r.fehler.length >= 1);
+  assert.equal(r.calendly?.zustand, "fehler");
+  assert.equal(srv.nur("/api/waba/messages").length, 0);
 });
 
 test("Weg B ohne LEAD_WHATSAPP_TERMIN_URL → kein SMS-Ersatz", async () => {
@@ -333,4 +385,12 @@ test("hängende Reservierung wird geschlossen, aber nicht neu gesendet", async (
   await leadWhatsappLauf(db.lauf, jetzt);
   assert.equal(srv.anfragen.length, 0);
   assert.deepEqual([db.zeilen[0].status, db.zeilen[0].erledigt], ["fehlgeschlagen", true]);
+});
+
+test("zu alter Lead mit ungültiger Nummer → keine Übersprung-Zeilen", async () => {
+  const db = new Attrappe(uhr);
+  neuerLead(db, 30 * 60, { telefon: "123" });
+  const r = await leadWhatsappLauf(db.lauf, jetzt);
+  assert.equal(r.uebersprungen, 0);
+  assert.equal(db.zeilen.length, 0);
 });

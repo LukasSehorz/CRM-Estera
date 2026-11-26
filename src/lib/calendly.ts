@@ -18,6 +18,11 @@
  *  CALENDLY_TOKEN      Personal Access Token; ohne Token läuft hier nichts
  *  CALENDLY_API_BASE   optional, nur für Tests gegen eine Attrappe
  *  CALENDLY_USER_URI   optional, spart den Aufruf /users/me
+ *  CALENDLY_TERMINART  empfohlen: Event-Type-URI(s) mit Komma. Dann werden nur Termine
+ *                      dieser Art(en) gespeichert (Datensparsamkeit: keine privaten oder
+ *                      fachfremden Termine). Leer → alle Termine des Kontos, mit Hinweis.
+ *
+ * Aufräumen: Buchungen ohne passenden Kontakt werden nach BUCHUNG_OHNE_KONTAKT_LOESCHEN_TAGE gelöscht.
  *
  * Calendly Free erlaubt 50 Anfragen pro Minute: Teilnehmer werden nur für
  * Termine geholt, die noch nicht gespeichert sind, Seiten und Termine je Lauf
@@ -34,6 +39,8 @@ const MAX_SEITEN = 3;
 const MAX_NEUE_TERMINE = 20;
 /** Buchungen ohne passenden Lead erst nach dieser Zeit melden. */
 export const BUCHUNG_OHNE_LEAD_MELDEN_MIN = 30;
+/** Buchungen ohne Kontakt nach so vielen Tagen löschen. */
+export const BUCHUNG_OHNE_KONTAKT_LOESCHEN_TAGE = 14;
 /** Nur Kontakte so vieler Tage kommen für die Zuordnung infrage. */
 const ZUORDNUNG_TAGE = 30;
 
@@ -41,6 +48,8 @@ export type CalendlyBuchung = {
   id: string;
   invitee_uri: string;
   event_uri: string;
+  /** Terminart (Event-Type-URI) bei Calendly. */
+  event_type: string | null;
   start_time: string;
   gebucht_at: string | null;
   name: string | null;
@@ -72,8 +81,10 @@ export type CalendlySpeicher = {
   bekannteTermine(eventUris: string[]): Promise<Set<string>>;
   /** Neuer Teilnehmer; schon vorhanden (invitee_uri) → nichts tun. */
   anlegen(b: NeueBuchung): Promise<void>;
-  /** Gespeicherte aktive Buchungen mit Terminbeginn ab `abIso` (für Absagen). */
-  aktiveAb(abIso: string): Promise<{ id: string; event_uri: string }[]>;
+  /** Gespeicherte aktive Buchungen mit Terminbeginn ab `abIso` (für Absagen); mit `terminarten` nur diese. */
+  aktiveAb(abIso: string, terminarten: string[] | null): Promise<{ id: string; event_uri: string }[]>;
+  /** Buchungen ohne Kontakt löschen, die vor `vorIso` gespeichert wurden. Gibt die Anzahl zurück. */
+  aufraeumen(vorIso: string): Promise<number>;
   /** Buchungen ohne Kontakt, gespeichert seit `seitIso`. */
   ohneKontakt(seitIso: string): Promise<CalendlyBuchung[]>;
   aendern(id: string, patch: Partial<CalendlyBuchung>): Promise<void>;
@@ -92,8 +103,19 @@ export type CalendlyErgebnis = {
   zugeordnet: number;
   ohneLeadGemeldet: number;
   abgesagt: number;
+  geloescht: number;
+  /** Hinweis ohne Fehler-Zustand (z. B. CALENDLY_TERMINART nicht gesetzt). */
+  hinweis: string | null;
   fehler: string | null;
 };
+
+export function terminarten(env: Record<string, string | undefined> = process.env): string[] | null {
+  const liste = (env.CALENDLY_TERMINART ?? "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return liste.length ? liste : null;
+}
 
 // ---------------------------------------------------------------------
 // Calendly-API
@@ -129,7 +151,15 @@ async function calendly<T>(pfadOderUrl: string, params: Record<string, string> =
   return json;
 }
 
-type Termin = { uri: string; start_time: string; created_at?: string; status?: string };
+type Termin = {
+  uri: string;
+  start_time: string;
+  created_at?: string;
+  status?: string;
+  event_type?: string;
+  /** Terminform; bei „outbound_call“ (Gastgeber ruft an) steht hier die Nummer des Teilnehmers. */
+  location?: { type?: string; location?: string | null } | null;
+};
 type Teilnehmer = {
   uri: string;
   email?: string | null;
@@ -151,8 +181,21 @@ async function userUri(): Promise<string> {
   return userUriCache;
 }
 
-/** Telefon des Teilnehmers: SMS-Erinnerungsnummer, sonst die erste Antwort, die eine Nummer ist. */
-export function telefonAusTeilnehmer(t: Teilnehmer): string | null {
+/**
+ * Telefon des Teilnehmers, in dieser Reihenfolge:
+ *  1. Terminform „Gastgeber ruft an“ (location.type outbound_call): die Nummer steht im Termin
+ *     (nur für 1:1-Termine sinnvoll; andere Formen wie zoom/physical/inbound_call zählen nicht);
+ *  2. SMS-Erinnerungsnummer; 3. die erste Antwort, die eine Nummer ist.
+ */
+export function telefonAusTeilnehmer(
+  t: Teilnehmer,
+  termin?: Pick<Termin, "location"> | null,
+  einzeltermin = true,
+): string | null {
+  if (einzeltermin && termin?.location?.type === "outbound_call") {
+    const ausTermin = normalisiereTelefon(termin.location.location);
+    if (ausTermin) return ausTermin;
+  }
   const direkt = normalisiereTelefon(t.text_reminder_number);
   if (direkt) return direkt;
   const antworten = t.questions_and_answers ?? [];
@@ -209,11 +252,17 @@ export async function calendlyAbgleich(speicher: CalendlySpeicher, jetzt = new D
     zugeordnet: 0,
     ohneLeadGemeldet: 0,
     abgesagt: 0,
+    geloescht: 0,
+    hinweis: null,
     fehler: null,
   };
   if (!process.env.CALENDLY_TOKEN) {
     erg.zustand = "aus";
     return erg;
+  }
+  const arten = terminarten();
+  if (!arten) {
+    erg.hinweis = "CALENDLY_TERMINART nicht gesetzt: Teilnehmer aller Termine des Kontos werden gespeichert.";
   }
 
   // 1. Neue Teilnehmer holen. Fehler hier machen den Zustand „fehler“, die
@@ -221,7 +270,8 @@ export async function calendlyAbgleich(speicher: CalendlySpeicher, jetzt = new D
   try {
     const user = await userUri();
     const minStart = new Date(jetzt.getTime() - 48 * 3600_000).toISOString();
-    const termine: Termin[] = [];
+    /** Alle aktiven Termine (für die Absage-Erkennung), davon gefiltert die passende Terminart. */
+    const alle: Termin[] = [];
     let token: string | undefined;
     let vollstaendig = false;
     for (let seite = 0; seite < MAX_SEITEN; seite++) {
@@ -236,13 +286,14 @@ export async function calendlyAbgleich(speicher: CalendlySpeicher, jetzt = new D
           ...(token ? { page_token: token } : {}),
         },
       );
-      termine.push(...(r.collection ?? []).filter((t) => t.uri && t.start_time));
+      alle.push(...(r.collection ?? []).filter((t) => t.uri && t.start_time));
       token = r.pagination?.next_page_token ?? undefined;
       if (!token) {
         vollstaendig = true;
         break;
       }
     }
+    const termine = arten ? alle.filter((t) => !!t.event_type && arten.includes(t.event_type)) : alle;
     erg.termine = termine.length;
 
     const bekannt = await speicher.bekannteTermine(termine.map((t) => t.uri));
@@ -258,16 +309,19 @@ export async function calendlyAbgleich(speicher: CalendlySpeicher, jetzt = new D
         `/scheduled_events/${encodeURIComponent(uuid)}/invitees`,
         { count: "100" },
       );
-      for (const i of r.collection ?? []) {
-        if (!i.uri) continue;
+      const teilnehmer = (r.collection ?? []).filter((i) => !!i.uri);
+      // Die Nummer im Termin gehört nur bei genau einem Teilnehmer eindeutig zu ihm.
+      const einzeltermin = teilnehmer.length === 1;
+      for (const i of teilnehmer) {
         await speicher.anlegen({
           invitee_uri: i.uri,
           event_uri: t.uri,
+          event_type: t.event_type ?? null,
           start_time: new Date(t.start_time).toISOString(),
           gebucht_at: i.created_at ? new Date(i.created_at).toISOString() : null,
           name: i.name?.trim() || null,
           email: i.email?.trim().toLowerCase() || null,
-          telefon: telefonAusTeilnehmer(i),
+          telefon: telefonAusTeilnehmer(i, t, einzeltermin),
           utm_content: i.tracking?.utm_content?.trim() || null,
           status: i.status === "canceled" ? "canceled" : "active",
           contact_id: null,
@@ -283,10 +337,11 @@ export async function calendlyAbgleich(speicher: CalendlySpeicher, jetzt = new D
       erg.fehler = `Mehr als ${MAX_NEUE_TERMINE} neue Termine, Rest im nächsten Lauf.`;
     }
 
-    // Abgesagte Termine fallen aus der Liste „active“. Nur bei vollständiger Liste auswerten.
+    // Abgesagte Termine fallen aus der Liste „active“. Nur bei vollständiger Liste auswerten,
+    // nur gespeicherte Buchungen der eingestellten Terminart(en) betrachten.
     if (vollstaendig) {
-      const aktiv = new Set(termine.map((t) => t.uri));
-      for (const b of await speicher.aktiveAb(minStart)) {
+      const aktiv = new Set(alle.map((t) => t.uri));
+      for (const b of await speicher.aktiveAb(minStart, arten)) {
         if (!aktiv.has(b.event_uri)) {
           await speicher.aendern(b.id, { status: "canceled" });
           erg.abgesagt++;
@@ -299,7 +354,16 @@ export async function calendlyAbgleich(speicher: CalendlySpeicher, jetzt = new D
     console.error("[calendly] Abgleich fehlgeschlagen:", erg.fehler);
   }
 
-  // 2. Zuordnung der noch offenen Buchungen (auch aus früheren Läufen).
+  // 2. Aufräumen: Buchungen ohne Kontakt nach 14 Tagen löschen (ein Löschaufruf je Lauf).
+  try {
+    erg.geloescht = await speicher.aufraeumen(
+      new Date(jetzt.getTime() - BUCHUNG_OHNE_KONTAKT_LOESCHEN_TAGE * 86400_000).toISOString(),
+    );
+  } catch (e) {
+    console.error("[calendly] Aufräumen fehlgeschlagen:", (e as Error).message);
+  }
+
+  // 3. Zuordnung der noch offenen Buchungen (auch aus früheren Läufen).
   try {
     const offen = await speicher.ohneKontakt(new Date(jetzt.getTime() - 7 * 86400_000).toISOString());
     if (offen.length) {
@@ -364,10 +428,17 @@ export function calendlySupabaseSpeicher(admin: SupabaseClient): CalendlySpeiche
       const { error } = await t().upsert(b, { onConflict: "invitee_uri", ignoreDuplicates: true });
       if (error) throw new Error(`Calendly-Buchung speichern fehlgeschlagen: ${error.message}`);
     },
-    async aktiveAb(abIso) {
-      const { data, error } = await t().select("id,event_uri").eq("status", "active").gte("start_time", abIso);
+    async aktiveAb(abIso, arten) {
+      let q = t().select("id,event_uri").eq("status", "active").gte("start_time", abIso);
+      if (arten) q = q.in("event_type", arten);
+      const { data, error } = await q;
       if (error) throw new Error(`Calendly-Buchungen nicht lesbar: ${error.message}`);
       return (data ?? []) as { id: string; event_uri: string }[];
+    },
+    async aufraeumen(vorIso) {
+      const { data, error } = await t().delete().is("contact_id", null).lt("created_at", vorIso).select("id");
+      if (error) throw new Error(`Calendly-Buchungen aufräumen fehlgeschlagen: ${error.message}`);
+      return (data ?? []).length;
     },
     async ohneKontakt(seitIso) {
       const { data, error } = await t().select("*").is("contact_id", null).gte("created_at", seitIso).order("created_at");

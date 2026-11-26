@@ -29,6 +29,7 @@ create table if not exists public.calendly_buchungen (
   id                uuid primary key default gen_random_uuid(),
   invitee_uri       text not null unique,
   event_uri         text not null,
+  event_type        text,
   start_time        timestamptz not null,
   gebucht_at        timestamptz,
   name              text,
@@ -53,8 +54,10 @@ create index if not exists calendly_buchungen_offen_idx
 alter table public.calendly_buchungen enable row level security;
 
 comment on table public.calendly_buchungen is
-  'Termine aus Calendly (je Teilnehmer eine Zeile), zugeordnet zu Meta-Leads.';
+  'Termine aus Calendly (je Teilnehmer eine Zeile), zugeordnet zu Meta-Leads. Ohne Kontakt nach 14 Tagen gelöscht.';
 comment on column public.calendly_buchungen.invitee_uri is 'Calendly-Adresse des Teilnehmers, eindeutig.';
+comment on column public.calendly_buchungen.event_type is
+  'Terminart bei Calendly (Event-Type-URI). Mit CALENDLY_TERMINART werden nur diese gespeichert.';
 comment on column public.calendly_buchungen.gebucht_at is 'Zeitpunkt der Buchung (Calendly created_at des Teilnehmers).';
 comment on column public.calendly_buchungen.email is 'E-Mail des Teilnehmers, klein geschrieben.';
 comment on column public.calendly_buchungen.telefon is 'Telefon des Teilnehmers, normalisiert (E.164).';

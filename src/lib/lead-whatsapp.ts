@@ -12,7 +12,8 @@
  *  - Jede der zwei Nachrichten höchstens einmal je Lead (Tabelle
  *    meta_lead_whatsapp, eindeutig je Lead/Art/Kanal; die Zeile wird VOR dem
  *    Senden angelegt, so senden auch zwei gleichzeitige Läufe nie doppelt).
- *  - Scheitert die WhatsApp, geht einmal eine SMS mit gleichem Inhalt raus.
+ *  - Scheitert die WhatsApp, geht einmal eine kurze SMS raus (SMS_LINK/SMS_DANKE).
+ *    Ausnahme Schlüssel-/Rechtefehler: Reservierung freigeben, Lauf stoppen, keine SMS.
  *  - Wer STOPP schreibt, landet in whatsapp_sperre (/api/whatsapp/eingang).
  *
  * RECHTLICHE SCHRANKE: Nachrichten gehen NUR an Leads aus Formularen in
@@ -79,6 +80,16 @@ export const TEXT_DANKE =
   "Ich rufe dich dann an. Wenn etwas dazwischenkommt, kannst du den Termin über die Bestätigungs-Mail von Calendly verschieben. " +
   "Keine Nachrichten mehr gewünscht? Antworte mit STOPP.";
 
+/**
+ * SMS-Ersatz: eigene, kurze Texte. Die SMS kommt mit Absenderkennung „ADVIS“, darauf
+ * kann niemand antworten; deshalb ohne „Antworte mit STOPP“. Weg B mit Link bleibt in
+ * zwei SMS-Teilen (306 Zeichen; ä/ö/ü/ß gehören zum normalen SMS-Zeichensatz).
+ */
+export const SMS_LINK =
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir hier gern einen Termin aus, ich rufe dich dann an: {{link}}";
+export const SMS_DANKE =
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Buchung: {{2}} um {{3}} Uhr. Ich rufe dich dann an.";
+
 export function fuelle(text: string, werte: string[]): string {
   return text.replace(/\{\{(\d)\}\}/g, (_, n: string) => werte[Number(n) - 1] ?? "");
 }
@@ -100,9 +111,9 @@ export function terminLink(basis: string, metaLeadId: string): string {
 }
 
 export function smsText(art: Art, parameter: string[], terminUrl: string | null, metaLeadId: string): string | null {
-  if (art === "termin_danke") return fuelle(TEXT_DANKE, parameter);
+  if (art === "termin_danke") return fuelle(SMS_DANKE, parameter);
   if (!terminUrl) return null;
-  return `${fuelle(TEXT_LINK, parameter)}\n${KNOPF_LINK}: ${terminLink(terminUrl, metaLeadId)}`;
+  return fuelle(SMS_LINK, parameter).replace("{{link}}", terminLink(terminUrl, metaLeadId));
 }
 
 // ---------------------------------------------------------------------
@@ -404,6 +415,8 @@ export type WhatsappSpeicher = {
   gesperrt(nummern: string[]): Promise<Set<string>>;
   /** Legt die Zeile an. Gibt es (Lead, Art, Kanal) schon: null, dann NICHT senden. Andere Fehler: werfen. */
   reservieren(z: Omit<WaZeile, "id" | "created_at">): Promise<string | null>;
+  /** Reservierung wieder entfernen (nur bei Schlüssel-/Rechtefehlern: der Lead soll nicht verbraucht sein). */
+  freigeben(id: string): Promise<void>;
   aendern(id: string, patch: Partial<WaZeile>): Promise<void>;
   timeline(contactId: string, text: string): Promise<void>;
   sperren(nummer: string, grund: string): Promise<void>;
@@ -435,7 +448,15 @@ function anhaengen(alt: string | null, neu: string): string {
   return (alt ? `${alt}; ${neu}` : neu).slice(0, 500);
 }
 
-type Kontext = { sp: WhatsappSpeicher; c: WaConfig; jetzt: Date; erg: WaLaufErgebnis; sendungen: number };
+type Kontext = {
+  sp: WhatsappSpeicher;
+  c: WaConfig;
+  jetzt: Date;
+  erg: WaLaufErgebnis;
+  sendungen: number;
+  /** Schlüssel-/Rechtefehler in diesem Lauf: keine weiteren WhatsApp versuchen. */
+  waGestoppt: boolean;
+};
 
 /** SMS-Ersatz für eine gescheiterte WhatsApp (Zeile kanal whatsapp, status fehlgeschlagen). */
 async function ersatzSms(k: Kontext, z: WaZeile, kontakt: WaKontakt | undefined, gesperrt: boolean) {
@@ -527,6 +548,16 @@ async function senden(
     await k.sp.timeline(kontakt.id, `Automatische WhatsApp gesendet: ${ARTNAME[art]}`);
     return;
   }
+  if (r.rechte) {
+    // Einrichtung kaputt (Schlüssel/Recht „waba“): Der Lead ist nicht schuld. Reservierung
+    // entfernen, damit der nächste Lauf es erneut versucht (die Altersgrenze begrenzt das),
+    // und in diesem Lauf niemanden mehr anschreiben. Keine SMS: die löst das Problem nicht.
+    await k.sp.freigeben(id);
+    k.waGestoppt = true;
+    console.error("[lead-whatsapp] seven lehnt den Schlüssel ab, WhatsApp für diesen Lauf gestoppt:", r.fehler);
+    k.erg.fehler.push(`WhatsApp gestoppt (Schlüssel/Rechte bei seven): ${r.fehler}`);
+    return;
+  }
   console.error("[lead-whatsapp] WhatsApp abgelehnt:", r.fehler, `Lead ${kontakt.meta_lead_id}`);
   k.erg.fehler.push(`${kontakt.meta_lead_id}: WhatsApp ${r.fehler}`);
   const zeile: WaZeile = {
@@ -542,12 +573,11 @@ async function senden(
     status: "fehlgeschlagen",
     grund: r.fehler,
     anbieter_status: null,
-    erledigt: r.rechte,
+    erledigt: false,
     created_at: k.jetzt.toISOString(),
   };
-  await k.sp.aendern(id, { status: "fehlgeschlagen", grund: r.fehler, erledigt: r.rechte });
-  // Schlüssel-/Rechtefehler: Einrichtung kaputt, eine SMS würde nichts lösen.
-  if (!r.rechte) await ersatzSms(k, zeile, kontakt, false);
+  await k.sp.aendern(id, { status: "fehlgeschlagen", grund: r.fehler, erledigt: false });
+  await ersatzSms(k, zeile, kontakt, false);
 }
 
 /** Zustellung prüfen, hängende Reservierungen schließen, ausstehenden SMS-Ersatz senden. */
@@ -645,7 +675,17 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
   try {
     erg.calendly = await calendlyAbgleich(sp.calendly, jetzt);
   } catch (e) {
-    erg.calendly = { zustand: "fehler", termine: 0, neu: 0, zugeordnet: 0, ohneLeadGemeldet: 0, abgesagt: 0, fehler: (e as Error).message };
+    erg.calendly = {
+      zustand: "fehler",
+      termine: 0,
+      neu: 0,
+      zugeordnet: 0,
+      ohneLeadGemeldet: 0,
+      abgesagt: 0,
+      geloescht: 0,
+      hinweis: null,
+      fehler: (e as Error).message,
+    };
   }
 
   if (!c.aktiv || c.formulare.size === 0) return erg;
@@ -654,7 +694,7 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
     return erg;
   }
 
-  const k: Kontext = { sp: sp.wa, c, jetzt, erg, sendungen: 0 };
+  const k: Kontext = { sp: sp.wa, c, jetzt, erg, sendungen: 0, waGestoppt: false };
   try {
     await nachfassen(k);
   } catch (e) {
@@ -674,7 +714,7 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
     const zustand: CalendlyZustand = erg.calendly?.zustand ?? "fehler";
 
     for (const kontakt of [...kandidaten].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
-      if (k.sendungen >= MAX_SENDUNGEN) break;
+      if (k.sendungen >= MAX_SENDUNGEN || k.waGestoppt) break;
       const vorhanden = proLead.get(kontakt.meta_lead_id) ?? [];
       if (vorhanden.some((z) => z.art === "termin_link") && vorhanden.some((z) => z.art === "termin_danke")) continue;
       erg.geprueft++;
@@ -743,6 +783,36 @@ export function geheimnisPasst(ist: string | null | undefined, soll: string | un
   const a = createHash("sha256").update(ist).digest();
   const b = createHash("sha256").update(soll).digest();
   return timingSafeEqual(a, b);
+}
+
+/**
+ * Rohen Webhook-Inhalt lesen: zuerst JSON; sonst ein normales Formular
+ * (application/x-www-form-urlencoded). Für das Formular ist seven nicht
+ * dokumentiert, darum tolerant: webhook_event, data[sender] oder sender,
+ * data[text] oder text, oder ein Feld data mit JSON darin.
+ */
+export function eingangLesen(roh: string): unknown {
+  const text = roh.trim();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    // kein JSON: als Formular weiter
+  }
+  const f = new URLSearchParams(text);
+  let data: Record<string, unknown> = {};
+  const dataFeld = f.get("data");
+  if (dataFeld) {
+    try {
+      const d = JSON.parse(dataFeld);
+      if (d && typeof d === "object") data = d as Record<string, unknown>;
+    } catch {
+      // kein JSON im Feld data
+    }
+  }
+  const sender = f.get("data[sender]") ?? f.get("sender") ?? data.sender;
+  const nachricht = f.get("data[text]") ?? f.get("text") ?? data.text;
+  return { webhook_event: f.get("webhook_event"), data: { sender, text: nachricht } };
 }
 
 export async function whatsappEingang(
@@ -841,6 +911,11 @@ export function whatsappSupabaseSpeicher(admin: SupabaseClient): WhatsappSpeiche
         throw new Error(`Reservierung fehlgeschlagen: ${error.message}`);
       }
       return (data as { id: string }).id;
+    },
+    async freigeben(id) {
+      // Nur eine noch reservierte Zeile; Gesendetes bleibt immer stehen.
+      const { error } = await t().delete().eq("id", id).eq("status", "reserviert");
+      if (error) console.error("[lead-whatsapp] Reservierung freigeben fehlgeschlagen:", error.message);
     },
     async aendern(id, patch) {
       const { error } = await t().update({ ...patch, geprueft_at: new Date().toISOString() }).eq("id", id);
