@@ -12,7 +12,7 @@
  *  - Jede der zwei Nachrichten höchstens einmal je Lead (Tabelle
  *    meta_lead_whatsapp, eindeutig je Lead/Art/Kanal; die Zeile wird VOR dem
  *    Senden angelegt, so senden auch zwei gleichzeitige Läufe nie doppelt).
- *  - Scheitert die WhatsApp, geht einmal eine kurze SMS raus (SMS_LINK/SMS_DANKE).
+ *  - Scheitert die WhatsApp, geht einmal eine SMS raus (SMS_LINK/SMS_DANKE).
  *    Ausnahme Schlüssel-/Rechtefehler: Reservierung freigeben, Lauf stoppen, keine SMS.
  *  - Die Nachrichten nennen STOPP nicht (Wunsch des Auftraggebers; der Widerrufsweg steht
  *    in der Einwilligung des Formulars). Wer trotzdem von sich aus STOPP schreibt, landet
@@ -82,14 +82,30 @@ export const TEXT_DANKE =
   "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und für deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher trotzdem noch kurz telefonisch bei dir, damit wir abstimmen können, wie das Gespräch abläuft.";
 
 /**
- * SMS-Ersatz: eigene, kurze Texte. Die SMS kommt mit Absenderkennung „ADVIS“, darauf
- * kann niemand antworten; STOPP steht (wie in den WhatsApp-Texten) nicht drin. Weg B mit Link bleibt in
- * zwei SMS-Teilen (306 Zeichen; ä/ö/ü/ß gehören zum normalen SMS-Zeichensatz).
+ * SMS-Texte (Betriebsart sms und SMS-Ersatz). Die SMS kommt mit Absenderkennung „ADVIS“,
+ * darauf kann niemand antworten; STOPP steht (wie in den WhatsApp-Texten) nicht drin.
+ * Absätze mit echten Zeilenumbrüchen (\n gehört zum normalen SMS-Zeichensatz GSM-7, ebenso
+ * ä/ö/ü/ß). {{quelle}} = „Instagram“ oder „Facebook“ aus contacts.leadquelle; sonst fällt
+ * „ auf {{quelle}}“ ganz weg. Länge im ungünstigsten Fall: 3 SMS-Teile (höchstens 459 Zeichen).
  */
 export const SMS_LINK =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir hier gern einen Termin für unser Erstgespräch aus, ich melde mich auch kurz telefonisch: {{link}}";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz.\n\n" +
+  "Danke, dass du dich über unsere Anzeige auf {{quelle}} eingetragen hast.\n\n" +
+  "Such dir hier gern einen Termin für unser Erstgespräch aus:\n{{link}}\n\n" +
+  "Ich melde mich auch noch kurz telefonisch bei dir.\n\n" +
+  "Viele Grüße\nSebastian";
 export const SMS_DANKE =
-  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: {{2}} um {{3}} Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.";
+  "Hey {{1}}, hier ist Sebastian von ADVIS Finanz.\n\n" +
+  "Danke, dass du dich über unsere Anzeige auf {{quelle}} eingetragen und gleich einen Termin gebucht hast: {{2}} um {{3}} Uhr.\n\n" +
+  "Ich melde mich vorher noch kurz telefonisch bei dir.\n\n" +
+  "Viele Grüße\nSebastian";
+
+/** Setzt die Werbeplattform ein; nur genau „Instagram“ oder „Facebook“, sonst ohne Ortsangabe. */
+export function mitQuelle(text: string, leadquelle: string | null | undefined): string {
+  return leadquelle === "Instagram" || leadquelle === "Facebook"
+    ? text.replace("{{quelle}}", leadquelle)
+    : text.replace(" auf {{quelle}}", "");
+}
 
 export function fuelle(text: string, werte: string[]): string {
   return text.replace(/\{\{(\d)\}\}/g, (_, n: string) => werte[Number(n) - 1] ?? "");
@@ -114,6 +130,8 @@ export const SMS_VORNAME_MAX = 20;
  * Die Erweiterungstabelle (€ [ ] { } ~ ^ \ |) zählt doppelt und ist hier bewusst nicht dabei.
  */
 export const GSM7 = new Set(
+  // Zeilenumbruch (LF, CR) gehört zur GSM-7-Grundtabelle (für die Absätze der SMS-Texte).
+  "\n\r" +
   "@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
 );
 
@@ -148,13 +166,18 @@ export function terminLink(basis: string, metaLeadId: string): string {
   return `${basis}${basis.includes("?") ? "&" : "?"}utm_content=${encodeURIComponent(metaLeadId)}`;
 }
 
-export function smsText(art: Art, parameter: string[], terminUrl: string | null, metaLeadId: string): string | null {
-  // Vorname in SMS höchstens SMS_VORNAME_MAX Zeichen: so bleibt die Termin-SMS mit dem echten
-  // Link (103 Zeichen) in zwei SMS-Teilen (306 Zeichen).
+export function smsText(
+  art: Art,
+  parameter: string[],
+  terminUrl: string | null,
+  metaLeadId: string,
+  leadquelle?: string | null,
+): string | null {
+  // Vorname in SMS höchstens SMS_VORNAME_MAX Zeichen und nur GSM-7 (anredeSms).
   const werte = [anredeSms(parameter[0]), ...parameter.slice(1)];
-  if (art === "termin_danke") return fuelle(SMS_DANKE, werte);
+  if (art === "termin_danke") return mitQuelle(fuelle(SMS_DANKE, werte), leadquelle);
   if (!terminUrl) return null;
-  return fuelle(SMS_LINK, werte).replace("{{link}}", terminLink(terminUrl, metaLeadId));
+  return mitQuelle(fuelle(SMS_LINK, werte), leadquelle).replace("{{link}}", terminLink(terminUrl, metaLeadId));
 }
 
 // ---------------------------------------------------------------------
@@ -435,6 +458,8 @@ export type WaKontakt = {
   vorname: string | null;
   telefon: string | null;
   created_at: string;
+  /** „Instagram“ oder „Facebook“ (Meta-Import), für den SMS-Text. */
+  leadquelle?: string | null;
 };
 
 export type WaZeile = {
@@ -531,7 +556,7 @@ async function ersatzSms(k: Kontext, z: WaZeile, kontakt: WaKontakt | undefined,
   const nummer = normalisiereTelefon(z.empfaenger ?? kontakt.telefon);
   if (!nummer) return fertig("kein SMS-Ersatz (keine gültige Nummer)");
   if (gesperrt) return fertig("kein SMS-Ersatz (Nummer gesperrt)");
-  const text = smsText(z.art, z.parameter ?? [anrede(kontakt.vorname)], k.c.terminUrl, z.meta_lead_id);
+  const text = smsText(z.art, z.parameter ?? [anrede(kontakt.vorname)], k.c.terminUrl, z.meta_lead_id, kontakt.leadquelle);
   if (!text) return fertig("kein SMS-Ersatz (LEAD_WHATSAPP_TERMIN_URL fehlt)");
   // Weg B nur im Versandfenster; sonst bleibt die Zeile offen bis morgens.
   if (z.art === "termin_link" && !imFenster(k.jetzt, k.c.von, k.c.bis)) return;
@@ -658,7 +683,7 @@ async function sendenSms(
     art === "termin_danke" && buchung
       ? [anredeSms(kontakt.vorname), tagLang(new Date(buchung.start_time)), uhrzeit(new Date(buchung.start_time))]
       : [anredeSms(kontakt.vorname)];
-  const text = smsText(art, parameter, k.c.terminUrl, kontakt.meta_lead_id);
+  const text = smsText(art, parameter, k.c.terminUrl, kontakt.meta_lead_id, kontakt.leadquelle);
   if (!text) {
     // Ohne Termin-URL keine Termin-SMS. Keine Reservierung: der Lead bleibt für später offen.
     if (!k.terminUrlGemeldet) {
@@ -1054,7 +1079,7 @@ export function whatsappSupabaseSpeicher(admin: SupabaseClient): WhatsappSpeiche
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const db = admin as SupabaseClient<any>;
   const t = () => db.from("meta_lead_whatsapp");
-  const KONTAKT = "id,meta_lead_id,meta_formular_id,vorname,telefon,created_at";
+  const KONTAKT = "id,meta_lead_id,meta_formular_id,vorname,telefon,created_at,leadquelle";
   return {
     async kandidaten(seitIso, formularIds) {
       if (formularIds.length === 0) return [];

@@ -60,8 +60,8 @@ Solange der Kunde kein WhatsApp Business hat, laufen dieselben zwei Wege per **S
   dann gesendet). `/api/waba/messages` wird nie aufgerufen; `LEAD_WHATSAPP_FROM` und das
   Recht „waba“ sind nicht nötig, nur `SEVEN_API_KEY` (Rechte „sms“, für die Zustellprüfung
   „status“).
-- Texte: `SMS_LINK` (Terminlink) und `SMS_DANKE` (Dank), siehe „SMS-Ersatz“. Der Vorname wird
-  in jeder SMS auf 20 Zeichen gekürzt.
+- Texte: `SMS_LINK` (Terminlink) und `SMS_DANKE` (Dank), siehe „SMS-Texte“. Der Vorname wird
+  in jeder SMS auf 20 Zeichen gekürzt und auf den SMS-Zeichensatz (GSM-7) gebracht.
 - Fehlt `LEAD_WHATSAPP_TERMIN_URL`, geht keine Termin-SMS raus und es wird nichts reserviert
   (der Lead bleibt offen); der Fehler steht einmal je Lauf im Ergebnis. Dank-SMS gehen weiter.
 - Lehnt seven eine SMS sofort ab: Zeile `fehlgeschlagen`, kein zweiter Versuch. Schlüssel-/
@@ -90,8 +90,10 @@ CALENDLY_TERMINART=<Event-Type-URI von „Vermögensverwaltung Erstgespräch“>
 Ohne `CALENDLY_TOKEN` bekommt jeder Lead die Termin-SMS; eine Dank-SMS gibt es dann nicht,
 weil das CRM von Buchungen nichts weiß. Migration 0042 vorher ausführen (siehe Einrichtung).
 
-**Kosten:** Die Termin-SMS mit dem echten Link ist rund 270 bis 290 Zeichen lang und kostet damit
-**2 SMS-Teile** (höchstens 306 Zeichen, getestet); die Dank-SMS passt meist in 1 bis 2 Teile.
+**Kosten:** Seit den gegliederten Texten mit Herkunftsangabe (26.11.2026) ist die Termin-SMS mit
+dem echten Link rund 345 bis 375 Zeichen lang und kostet damit **3 SMS-Teile** (vorher 2; im
+ungünstigsten Fall 375 Zeichen, getestet, Grenze 459). Die Dank-SMS hat rund 240 bis 285 Zeichen,
+also 2 Teile.
 **Antworten:** Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten.
 Eine STOPP-Antwort per SMS gibt es damit nicht; der Widerruf steht in der Einwilligung.
 
@@ -163,16 +165,44 @@ Beispielwerte: {{1}} „Max“, {{2}} „Donnerstag, 3. Dezember“, {{3}} „14
 Der Wortlaut steht im Code an einer Stelle (`TEXT_LINK`, `TEXT_DANKE` in
 `src/lib/lead-whatsapp.ts`) und muss mit der Vorlage übereinstimmen.
 
-## SMS-Ersatz (eigene, kurze Texte)
+## SMS-Texte (Betriebsart sms und SMS-Ersatz)
 
 Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten. STOPP steht
-wie in den WhatsApp-Texten nicht drin (`SMS_LINK`, `SMS_DANKE`):
+wie in den WhatsApp-Texten nicht drin (`SMS_LINK`, `SMS_DANKE`). Absätze sind echte
+Zeilenumbrüche, der Link steht auf eigener Zeile. Die WhatsApp-Vorlagen bleiben unverändert.
 
-- Weg B: „Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir
-  hier gern einen Termin für unser Erstgespräch aus, ich melde mich auch kurz telefonisch:
-  <Calendly-Link>?utm_content=<Lead-ID>“
-- Weg A: „Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: {{2}}
-  um {{3}} Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.“
+Weg B (Terminlink):
+
+```
+Hey {{1}}, hier ist Sebastian von ADVIS Finanz.
+
+Danke, dass du dich über unsere Anzeige auf {{quelle}} eingetragen hast.
+
+Such dir hier gern einen Termin für unser Erstgespräch aus:
+<Calendly-Link>?utm_content=<Lead-ID>
+
+Ich melde mich auch noch kurz telefonisch bei dir.
+
+Viele Grüße
+Sebastian
+```
+
+Weg A (Dank):
+
+```
+Hey {{1}}, hier ist Sebastian von ADVIS Finanz.
+
+Danke, dass du dich über unsere Anzeige auf {{quelle}} eingetragen und gleich einen Termin gebucht hast: {{2}} um {{3}} Uhr.
+
+Ich melde mich vorher noch kurz telefonisch bei dir.
+
+Viele Grüße
+Sebastian
+```
+
+`{{quelle}}` ist die Leadquelle des Kontakts (`contacts.leadquelle`, beim Meta-Import
+„Instagram“ oder „Facebook“). Steht dort etwas anderes oder nichts, fällt „ auf {{quelle}}“
+weg („… über unsere Anzeige eingetragen hast.“).
 
 Hintergrund: Sebastian ruft jeden Lead zusätzlich kurz an, ob gebucht oder nicht. Die
 Buchung zeigt nur echtes Interesse; deshalb sagt kein Text „ich rufe dich zum Termin an“.
@@ -265,6 +295,8 @@ echten Aufrufe. Dateien: `tests/lead-whatsapp/`.
 - **Formular-Webhook von seven:** Welche Feldnamen seven beim Formular-Versand nutzt, ist
   nicht dokumentiert; der Eingang liest `webhook_event`, `data[sender]`/`sender`,
   `data[text]`/`text` und ein Feld `data` mit JSON. Deshalb beim Webhook JSON wählen.
-- **SMS-Länge:** Weg B mit einem Link von 70 Zeichen bleibt bei höchstens 306 Zeichen
-  (2 SMS-Teile, getestet). Die Umlaute im Text gehören zum normalen SMS-Zeichensatz; ein
+- **SMS-Länge:** Die Termin-SMS hat jetzt 3 SMS-Teile (vorher 2), im ungünstigsten Fall
+  375 Zeichen mit dem echten Link (getestet, Grenze 459), die Dank-SMS bis rund 285 Zeichen.
+  Wie seven Zeilenumbrüche zählt und ob jedes Handy die Absätze so anzeigt, ist am echten
+  Versand zu prüfen. Die Umlaute im Text gehören zum normalen SMS-Zeichensatz; ein
   Vorname mit anderen Sonderzeichen kann die SMS auf Unicode umstellen (mehr Teile).

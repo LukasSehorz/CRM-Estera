@@ -116,7 +116,8 @@ test("HTTP 400 → genau eine SMS mit Terminlink", async () => {
   const b = sms[0].body as { to: string; text: string };
   assert.equal(b.to, "+4915731234567");
   assert.match(b.text, /^Hey Max, hier ist Sebastian von ADVIS Finanz\./);
-  assert.match(b.text, /ich melde mich auch kurz telefonisch: https:\/\/calendly\.com\/advis\/termin\?utm_content=L1$/);
+  assert.match(b.text, /über unsere Anzeige auf Instagram eingetragen hast\./);
+  assert.match(b.text, /für unser Erstgespräch aus:\nhttps:\/\/calendly\.com\/advis\/termin\?utm_content=L1\n\n/);
   assert.doesNotMatch(b.text, /STOPP/);
   const wa = db.zeilen.find((z) => z.kanal === "whatsapp")!;
   assert.equal(wa.status, "fehlgeschlagen");
@@ -161,20 +162,25 @@ test("HTTP 401 zählt auch als Schlüsselfehler", async () => {
   assert.equal(srv.nur("/api/sms").length, 0);
 });
 
-test("SMS-Texte: ohne STOPP, Weg B mit 70 Zeichen Link höchstens 306 Zeichen", () => {
+test("SMS-Texte: ohne STOPP, Weg B mit 70 Zeichen Link höchstens 3 SMS-Teile", () => {
   const basis = "https://calendly.com/advis-finanz/beratung-15-min-x"; // + ?utm_content=<ID>
   const id = "1".repeat(70 - basis.length - "?utm_content=".length);
   const link = `${basis}?utm_content=${id}`;
   assert.equal(link.length, 70);
   const name = anrede("Maximiliane-Sophie-Charlotte von Hohenberg-X");
   assert.equal(name.length, 40);
-  const b = smsText("termin_link", [name], basis, id)!;
-  assert.ok(b.endsWith(link));
-  assert.ok(b.length <= 306, `${b.length} Zeichen`);
+  const b = smsText("termin_link", [name], basis, id, "Instagram")!;
+  assert.ok(b.includes(`\n${link}\n`));
+  assert.ok(b.length <= 459, `${b.length} Zeichen`);
   assert.doesNotMatch(b, /STOPP/);
-  const a = smsText("termin_danke", [name, "Donnerstag, 3. Dezember", "14:30"], null, id)!;
+  const a = smsText("termin_danke", [name, "Donnerstag, 3. Dezember", "14:30"], null, id, "Facebook")!;
   // In SMS wird der Vorname auf 20 Zeichen gekürzt.
-  assert.equal(a, `Hey ${name.slice(0, 20).trim()}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.`);
+  assert.equal(
+    a,
+    `Hey ${name.slice(0, 20).trim()}, hier ist Sebastian von ADVIS Finanz.\n\n` +
+      "Danke, dass du dich über unsere Anzeige auf Facebook eingetragen und gleich einen Termin gebucht hast: Donnerstag, 3. Dezember um 14:30 Uhr.\n\n" +
+      "Ich melde mich vorher noch kurz telefonisch bei dir.\n\nViele Grüße\nSebastian",
+  );
   assert.doesNotMatch(a, /STOPP/);
 });
 

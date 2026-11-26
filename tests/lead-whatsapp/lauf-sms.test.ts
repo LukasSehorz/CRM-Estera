@@ -62,7 +62,10 @@ test("Betriebsart sms: Termin-SMS mit Link an den Lead, keine WhatsApp", async (
   assert.equal(b.from, "ADVIS");
   assert.equal(
     b.text,
-    `Hey Max, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage. Such dir hier gern einen Termin für unser Erstgespräch aus, ich melde mich auch kurz telefonisch: ${URL_ECHT}?utm_content=1234567890123456`,
+    "Hey Max, hier ist Sebastian von ADVIS Finanz.\n\n" +
+      "Danke, dass du dich über unsere Anzeige auf Instagram eingetragen hast.\n\n" +
+      `Such dir hier gern einen Termin für unser Erstgespräch aus:\n${URL_ECHT}?utm_content=1234567890123456\n\n` +
+      "Ich melde mich auch noch kurz telefonisch bei dir.\n\nViele Grüße\nSebastian",
   );
   const z = db.zeilen[0];
   assert.deepEqual([z.kanal, z.art, z.status, z.msg_id, z.erledigt], ["sms", "termin_link", "gesendet", "sms-1", false]);
@@ -81,22 +84,60 @@ test("Betriebsart sms: Dank-SMS mit Tag und Uhrzeit", async () => {
   assert.equal(r.smsDanke, 1);
   assert.equal(
     smsBodies()[0].text,
-    "Hey Max, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.",
+    "Hey Max, hier ist Sebastian von ADVIS Finanz.\n\n" +
+      "Danke, dass du dich über unsere Anzeige auf Instagram eingetragen und gleich einen Termin gebucht hast: Donnerstag, 3. Dezember um 14:30 Uhr.\n\n" +
+      "Ich melde mich vorher noch kurz telefonisch bei dir.\n\nViele Grüße\nSebastian",
   );
   assert.equal(db.timeline[0].text, "Automatische SMS gesendet: Terminbestätigung");
   assert.equal(srv.nur("/api/waba/messages").length, 0);
 });
 
-test("Länge: echter Link (103 Zeichen) und 30 Zeichen Vorname → höchstens 306 Zeichen", () => {
+test("Länge: echter Link (103 Zeichen), längster Vorname, Instagram → höchstens 3 SMS-Teile, nur GSM-7", () => {
   const id = "1234567890123456";
   const link = `${URL_ECHT}?utm_content=${id}`;
   assert.equal(link.length, 103);
   const vorname = "Maximiliane Charlotte Sophieee";
   assert.equal(vorname.length, 30);
-  const t = smsText("termin_link", [vorname], URL_ECHT, id)!;
-  assert.ok(t.length <= 306, `${t.length} Zeichen`);
-  assert.ok(t.startsWith("Hey Maximiliane Charlott, ") || t.startsWith("Hey Maximiliane Charlotte, "), t.slice(0, 40));
-  assert.ok(t.endsWith(link));
+  assert.equal(anredeSms(vorname).length, 20, "Vorname in SMS auf 20 Zeichen gekürzt");
+  const t = smsText("termin_link", [vorname], URL_ECHT, id, "Instagram")!;
+  console.log(`[Länge] SMS_LINK längster Fall: ${t.length} Zeichen`);
+  assert.ok(t.length <= 459, `${t.length} Zeichen`);
+  assert.deepEqual(nurGsm(t), []);
+  assert.ok(t.startsWith(`Hey ${anredeSms(vorname)}, `));
+  assert.ok(t.includes(`:\n${link}\n\n`));
+  // Dank-SMS mit dem längsten Tag, den tagLang() im Jahr erzeugt.
+  let tag = "";
+  for (let x = Date.UTC(2027, 0, 1, 11); x < Date.UTC(2028, 0, 1); x += 86400_000) {
+    const s = tagLang(new Date(x));
+    if (s.length > tag.length) tag = s;
+  }
+  const d = smsText("termin_danke", [vorname, tag, "14:30"], null, id, "Instagram")!;
+  console.log(`[Länge] SMS_DANKE längster Fall: ${d.length} Zeichen (Tag „${tag}“)`);
+  assert.ok(d.length <= 459, `${d.length} Zeichen`);
+  assert.deepEqual(nurGsm(d), []);
+});
+
+test("Leadquelle: nur Instagram oder Facebook, sonst ohne Ortsangabe", () => {
+  for (const q of [null, undefined, "", "TikTok", "instagram", "Webseite"]) {
+    const t = smsText("termin_link", ["Max"], URL_ECHT, "1", q)!;
+    assert.match(t, /Danke, dass du dich über unsere Anzeige eingetragen hast\./, String(q));
+    assert.doesNotMatch(t, /auf \{\{quelle\}\}|\{\{quelle\}\}| auf  |  /, String(q));
+    const d = smsText("termin_danke", ["Max", "Donnerstag, 3. Dezember", "14:30"], null, "1", q)!;
+    assert.match(d, /über unsere Anzeige eingetragen und gleich einen Termin gebucht hast: Donnerstag/, String(q));
+    assert.doesNotMatch(d, /\{\{quelle\}\}|  /, String(q));
+  }
+  assert.match(smsText("termin_link", ["Max"], URL_ECHT, "1", "Facebook")!, /Anzeige auf Facebook eingetragen/);
+});
+
+test("Lauf liest die Leadquelle: Facebook-Lead bekommt „auf Facebook“, ohne Quelle ohne Ortsangabe", async () => {
+  const db = new Attrappe(uhr);
+  lead(db, "1111111111111111", 6, { leadquelle: "Facebook" });
+  lead(db, "2222222222222222", 7, { leadquelle: null, telefon: "+4915799999999" });
+  await leadWhatsappLauf(db.lauf, jetzt);
+  const texte = smsBodies().map((b) => b.text);
+  assert.equal(texte.length, 2);
+  assert.ok(texte.some((t) => t.includes("Anzeige auf Facebook eingetragen")));
+  assert.ok(texte.some((t) => t.includes("über unsere Anzeige eingetragen hast.")));
 });
 
 test("ohne LEAD_WHATSAPP_TERMIN_URL: Termin-SMS nicht gesendet, Lead nicht verbraucht, Dank geht", async () => {
@@ -286,11 +327,11 @@ test("feste SMS-Texte, Tage und Uhrzeiten liegen ganz in GSM-7", () => {
   }
 });
 
-test("fertige Termin-SMS für „Şükrü“ nur GSM-7 und höchstens 306 Zeichen", () => {
-  const t = smsText("termin_link", ["Şükrü"], URL_ECHT, "1234567890123456")!;
+test("fertige Termin-SMS für „Şükrü“ nur GSM-7 und höchstens 3 SMS-Teile", () => {
+  const t = smsText("termin_link", ["Şükrü"], URL_ECHT, "1234567890123456", "Instagram")!;
   assert.ok(t.startsWith("Hey Sükrü, "));
   assert.deepEqual(nurGsm(t), []);
-  assert.ok(t.length <= 306);
+  assert.ok(t.length <= 459);
   const d = smsText("termin_danke", ["Şükrü 😊", "Donnerstag, 3. Dezember", "14:30"], null, "1")!;
   assert.deepEqual(nurGsm(d), []);
 });

@@ -35,6 +35,7 @@ export class Attrappe {
       telefon: "+4915731234567",
       email: null,
       berater_id: "berater-1",
+      leadquelle: "Instagram",
       ...k,
     };
     this.kontakte.push(voll);
