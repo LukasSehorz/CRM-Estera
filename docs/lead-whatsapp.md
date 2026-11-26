@@ -45,6 +45,8 @@ Das gilt für beide Wege und für den SMS-Ersatz. Leere Liste = niemand.
   15 Min. auf eine Buchung, dann geht der Link raus („Schon gebucht? Dann ist alles
   erledigt.“). Ohne Calendly-Token geht Weg B sofort.
 - Eingang STOPP: `/api/whatsapp/eingang?schluessel=…` (seven-Webhook `wa_mo`).
+  Der Pfad `/api/whatsapp/` ist von der Anmeldepflicht der Middleware ausgenommen
+  (`src/lib/oeffentliche-pfade.ts`); geschützt ist er durch `SEVEN_WEBHOOK_SECRET` in der Route.
 
 ## Start ohne WhatsApp Business: Betriebsart SMS
 

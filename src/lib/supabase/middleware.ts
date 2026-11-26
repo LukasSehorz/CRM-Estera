@@ -1,5 +1,6 @@
 import { createServerClient, type SetAllCookies } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { istOeffentlicherPfad } from "@/lib/oeffentliche-pfade";
 
 /**
  * Frischt die Supabase-Session auf UND schützt die Routen (Phase 2):
@@ -40,16 +41,9 @@ export async function updateSession(request: NextRequest) {
 
   const path = request.nextUrl.pathname;
   const isAuthRoute = path === "/login" || path.startsWith("/auth");
-  // Design-Preview: statische Token-/Farbschau mit Dummy-Daten, ohne Login
-  // erreichbar (keine echten Daten — Sicherheit liegt in der RLS).
-  // Meta-Lead-Empfang: wird von Meta bzw. dem Netlify-Zeitplan aufgerufen,
-  // nie von einem angemeldeten Nutzer. Eigener Schutz in den Routen
-  // (Signatur mit App-Secret bzw. Bearer-Geheimnis).
-  const isPublicRoute =
-    path === "/design-preview" ||
-    path.startsWith("/api/meta/") ||
-    // Nur lokal wirksam, die Route selbst antwortet sonst mit 404.
-    path === "/dev-login";
+  // Öffentliche Pfade (Design-Preview, Meta-Lead-Empfang, WhatsApp-Eingang,
+  // dev-login): Liste und Begründung in src/lib/oeffentliche-pfade.ts.
+  const isPublicRoute = istOeffentlicherPfad(path);
 
   // Redirect-Antwort, die die (ggf. aufgefrischten) Auth-Cookies mitnimmt.
   const redirectTo = (pathname: string) => {
