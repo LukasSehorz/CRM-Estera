@@ -213,6 +213,7 @@ export type Database = {
           meta_kampagne: string | null;
           meta_anzeige: string | null;
           meta_formular: string | null;
+          meta_formular_id: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -249,6 +250,7 @@ export type Database = {
           meta_kampagne?: string | null;
           meta_anzeige?: string | null;
           meta_formular?: string | null;
+          meta_formular_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -285,6 +287,7 @@ export type Database = {
           meta_kampagne?: string | null;
           meta_anzeige?: string | null;
           meta_formular?: string | null;
+          meta_formular_id?: string | null;
           created_at?: string;
           updated_at?: string;
         };

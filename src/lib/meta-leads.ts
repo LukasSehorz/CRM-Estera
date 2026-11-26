@@ -253,6 +253,8 @@ export async function importLead(
         meta_kampagne: lead.campaign_name ?? null,
         meta_anzeige: lead.ad_name ?? null,
         meta_formular: formular,
+        // Entscheidet über die Lead-WhatsApp (nur freigegebene Formulare, lead-whatsapp.ts).
+        meta_formular_id: lead.form_id ?? null,
         created_at: lead.created_time
           ? new Date(lead.created_time).toISOString()
           : undefined,

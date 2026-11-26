@@ -106,8 +106,11 @@ type SevenAntwort = {
   messages?: { id?: string | number | null; recipient?: string; success?: boolean; error_text?: string | null }[];
 };
 
-/** Schickt eine SMS an einen Empfänger. Gibt die ID bei seven.io zurück oder den Fehlergrund. */
-async function sevenSenden(an: string, text: string): Promise<{ msgId: string | null; fehler: string | null }> {
+/**
+ * Schickt eine SMS an einen Empfänger. Gibt die ID bei seven.io zurück oder den Fehlergrund.
+ * Auch für den SMS-Ersatz der Lead-WhatsApp genutzt (src/lib/lead-whatsapp.ts).
+ */
+export async function sevenSenden(an: string, text: string): Promise<{ msgId: string | null; fehler: string | null }> {
   const key = process.env.SEVEN_API_KEY;
   if (!key) return { msgId: null, fehler: "SEVEN_API_KEY fehlt" };
   try {

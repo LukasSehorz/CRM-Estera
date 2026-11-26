@@ -16,6 +16,7 @@ Der zuständige Berater bekommt eine Benachrichtigung im CRM und – wenn
   (Meta hält Leads 90 Tage vor). Geschützt mit `META_SYNC_SECRET`.
 - Doppelte sind ausgeschlossen: `contacts.meta_lead_id` ist eindeutig (0040).
 - Code: `src/lib/meta-leads.ts`.
+- Automatische WhatsApp an den Lead (Terminlink/Terminbestätigung): siehe `docs/lead-whatsapp.md`.
 
 ## Umgebungsvariablen (Netlify)
 

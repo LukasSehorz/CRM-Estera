@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { leadSmsNachfassen, syncRecent } from "@/lib/meta-leads";
+import { leadWhatsappLauf } from "@/lib/lead-whatsapp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,7 +38,24 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       console.error("[lead-sms] Nachfassen fehlgeschlagen:", (e as Error).message);
     }
-    return NextResponse.json({ ...r, sms });
+    // Automatische WhatsApp an neue Leads (src/lib/lead-whatsapp.ts). Darf den Abgleich nie stören.
+    let whatsapp: Awaited<ReturnType<typeof leadWhatsappLauf>> | null = null;
+    try {
+      whatsapp = await leadWhatsappLauf();
+      if (
+        whatsapp.gesendetLink ||
+        whatsapp.gesendetDanke ||
+        whatsapp.smsErsatz ||
+        whatsapp.fehler.length ||
+        whatsapp.calendly?.neu ||
+        whatsapp.calendly?.fehler
+      ) {
+        console.log("[lead-whatsapp]", JSON.stringify(whatsapp));
+      }
+    } catch (e) {
+      console.error("[lead-whatsapp] Lauf fehlgeschlagen:", (e as Error).message);
+    }
+    return NextResponse.json({ ...r, sms, whatsapp });
   } catch (e) {
     console.error("[meta-sync] Abgleich fehlgeschlagen:", (e as Error).message);
     return NextResponse.json({ fehler: (e as Error).message }, { status: 500 });

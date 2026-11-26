@@ -1,0 +1,151 @@
+# Automatische WhatsApp an neue Meta-Leads
+
+Ein Lead trägt sich im Meta-Sofortformular ein. Auf der Dankeseite kann er über
+einen Knopf direkt einen Termin in Calendly buchen. 5 bis 10 Minuten nach dem
+Eintrag bekommt er automatisch eine WhatsApp:
+
+- **Weg A „termin_danke“**: schon gebucht → Dank mit Tag und Uhrzeit, ohne Link.
+  Darf rund um die Uhr raus.
+- **Weg B „termin_link“**: nicht gebucht → Nachricht mit Knopf zu Calendly.
+  Nur zwischen 7 und 22 Uhr (Berlin); wer um 23 Uhr kommt, bekommt sie um 7 Uhr.
+- Bucht er später (z. B. über den Knopf aus Weg B), kommt einmal Weg A hinterher.
+- Jede der zwei Nachrichten höchstens einmal je Lead.
+- Scheitert die WhatsApp, geht einmal eine SMS mit gleichem Inhalt raus.
+- Wer **STOPP** (oder STOP, ABMELDEN, ABBESTELLEN) per WhatsApp schreibt, bekommt
+  nichts mehr.
+
+**Rechtliche Schranke:** Nachrichten gehen nur an Leads aus Formularen, deren
+ID in `LEAD_WHATSAPP_FORMULARE` steht (die Einwilligung dort nennt WhatsApp).
+Das gilt für beide Wege und für den SMS-Ersatz. Leere Liste = niemand.
+
+## Ablauf im Code
+
+- `/api/meta/sync` (alle 5 Min.) ruft nach Lead-Abgleich und SMS-Nachfassen
+  `leadWhatsappLauf()` auf (`src/lib/lead-whatsapp.ts`), in eigenem try/catch.
+  Das Ergebnis steht in der JSON-Antwort unter `whatsapp`.
+- Der Lauf holt zuerst neue Calendly-Buchungen (`src/lib/calendly.ts`) und ordnet
+  sie Leads zu: `utm_content` = Lead-ID (sicher), sonst gleiche E-Mail, sonst
+  gleiche Telefonnummer; nur Kontakte der letzten 30 Tage, bei mehreren der jüngste.
+  Zugeordnet: Timeline-Eintrag und In-App-Meldung an den Berater. Ohne passenden
+  Lead (nach 30 Min.): einmal eine In-App-Meldung an `META_LEAD_BERATER_ID`.
+  Das läuft auch, wenn die WhatsApp aus ist.
+- Danach Zustellprüfung, ausstehender SMS-Ersatz, dann neue Nachrichten.
+- Die Entscheidung je Lead trifft `entscheide()` (reine Funktion, getestet).
+- Doppel-Schutz: Die Zeile in `meta_lead_whatsapp` wird **vor** dem Senden
+  angelegt (Status `reserviert`), eindeutig je Lead/Art/Kanal. Zwei gleichzeitige
+  Läufe senden so nie doppelt. Bricht ein Lauf zwischen Reservieren und Ergebnis
+  ab, wird die Zeile nach 10 Min. als „Ergebnis unklar“ geschlossen und **nicht**
+  neu gesendet.
+- Schutz beim Einschalten: Wer schon länger als `LEAD_WHATSAPP_MAX_ALTER_STD`
+  hätte bedient werden können (gerechnet ab dem ersten möglichen Versandzeitpunkt,
+  bei Weg B also ab 7 Uhr) und noch nichts bekommen hat, bekommt nichts mehr.
+- Ist Calendly in einem Lauf nicht abfragbar, wartet Weg B bis zum Lead-Alter
+  15 Min. auf eine Buchung, dann geht der Link raus („Schon gebucht? Dann ist alles
+  erledigt.“). Ohne Calendly-Token geht Weg B sofort.
+- Eingang STOPP: `/api/whatsapp/eingang?schluessel=…` (seven-Webhook `wa_mo`).
+
+## Umgebungsvariablen (Netlify)
+
+| Name | Inhalt |
+|---|---|
+| LEAD_WHATSAPP_AKTIV | nur bei genau `1` wird gesendet (Standard: aus) |
+| LEAD_WHATSAPP_FORMULARE | Meta-Formular-IDs mit Komma, deren Einwilligung WhatsApp nennt. Leer → niemand |
+| LEAD_WHATSAPP_FROM | Absendernummer der WhatsApp, international (z. B. `+49 170 …`) |
+| SEVEN_API_KEY | besteht schon (Lead-SMS); braucht zusätzlich das Recht `waba` |
+| SEVEN_API_BASE | besteht schon, nur für Tests |
+| SEVEN_WEBHOOK_SECRET | frei gewählt, schützt `/api/whatsapp/eingang` (ohne → immer 403) |
+| LEAD_WHATSAPP_VORLAGE_LINK | Vorlagenname Weg B (Standard `advis_termin_link`) |
+| LEAD_WHATSAPP_VORLAGE_DANKE | Vorlagenname Weg A (Standard `advis_termin_danke`) |
+| LEAD_WHATSAPP_SPRACHE | Sprache der Vorlagen (Standard `de`) |
+| LEAD_WHATSAPP_TERMIN_URL | Calendly-Adresse ohne Parameter, nur für den SMS-Ersatz von Weg B |
+| LEAD_WHATSAPP_WARTEN_MIN | Mindestalter des Leads in Minuten (Standard 5) |
+| LEAD_WHATSAPP_MAX_ALTER_STD | Höchstalter für die erste Nachricht (Standard 12) |
+| LEAD_WHATSAPP_VON / LEAD_WHATSAPP_BIS | Versandfenster Weg B, volle Stunden Berlin (Standard 7 / 22) |
+| LEAD_WHATSAPP_SMS_ERSATZ | `1` (Standard) = SMS, wenn die WhatsApp scheitert; sonst aus |
+| CALENDLY_TOKEN | Calendly Personal Access Token; ohne → kein Calendly-Abgleich |
+| CALENDLY_USER_URI | optional, spart den Aufruf `/users/me` |
+| CALENDLY_API_BASE | optional, nur für Tests |
+
+## Tabellen (Migration 0042)
+
+- `contacts.meta_formular_id` – Formular-ID von Meta, wird ab jetzt beim Import gesetzt.
+  Ältere Leads haben sie nicht und bekommen deshalb nie eine Nachricht.
+- `calendly_buchungen` – je Calendly-Teilnehmer eine Zeile, mit Zuordnung zum Kontakt.
+- `meta_lead_whatsapp` – je Nachricht eine Zeile (Status reserviert, gesendet,
+  zugestellt, fehlgeschlagen, uebersprungen; Grund, Zustellstatus von seven).
+- `whatsapp_sperre` – Nummern nach STOPP.
+
+Alle mit RLS an und ohne Policy (nur der Server liest und schreibt).
+
+## Die zwei Vorlagen (bei Meta über seven anlegen)
+
+**Weg B – `advis_termin_link`** (erwartete Kategorie: Marketing), Text:
+
+> Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage zum
+> Vermögensaufbau über unsere Anzeige. Such dir hier gern einen Tag und eine
+> Uhrzeit aus, die dir am besten passen. Ich rufe dich dann zum vereinbarten Termin
+> an. Schon gebucht? Dann ist alles erledigt. Keine Nachrichten mehr gewünscht?
+> Antworte mit STOPP.
+
+Knopf: Typ „Website besuchen“, Beschriftung „Termin aussuchen“, dynamische Adresse
+`<Calendly-Link>?utm_content={{1}}`. Das CRM setzt als `{{1}}` die Meta-Lead-ID,
+`{{1}}` im Text ist der Vorname.
+
+**Weg A – `advis_termin_danke`** (erwartete Kategorie: Utility), Text:
+
+> Hey {{1}}, hier ist Sebastian von ADVIS Finanz. Danke für deine Anfrage und
+> dafür, dass du dir gleich einen Termin gebucht hast: {{2}} um {{3}} Uhr. Ich rufe
+> dich dann an. Wenn etwas dazwischenkommt, kannst du den Termin über die
+> Bestätigungs-Mail von Calendly verschieben. Keine Nachrichten mehr gewünscht?
+> Antworte mit STOPP.
+
+Beispielwerte: {{1}} „Max“, {{2}} „Donnerstag, 3. Dezember“, {{3}} „14:30“.
+Der Wortlaut steht im Code an einer Stelle (`TEXT_LINK`, `TEXT_DANKE` in
+`src/lib/lead-whatsapp.ts`) und muss mit der Vorlage übereinstimmen.
+
+## Einrichtung (in dieser Reihenfolge)
+
+1. **Formular v11** mit neuer Einwilligung (Telefon, E-Mail, SMS, WhatsApp) und
+   Dankeseite mit Knopf „Jetzt Termin buchen“ zu Calendly anlegen. Vorbereitet als
+   Skript `formular_v11.py` (liegt außerhalb des Repos bei den Meta-Ads-Helfern; Trockenlauf zeigt die Daten; anlegen nur mit
+   `--anlegen --calendly https://calendly.com/…`). Die neue Formular-ID in
+   `LEAD_WHATSAPP_FORMULARE` eintragen und das Formular in den Anzeigen tauschen.
+2. **seven.io:** WhatsApp-Nummer verbinden, `LEAD_WHATSAPP_FROM` setzen. Am
+   API-Schlüssel das Recht `waba` anhaken. Webhook für das Ereignis `wa_mo` auf
+   `https://<crm>/api/whatsapp/eingang?schluessel=<SEVEN_WEBHOOK_SECRET>` anlegen.
+3. **Vorlagen:** die zwei Vorlagen oben mit exaktem Wortlaut einreichen, Freigabe
+   durch Meta abwarten.
+4. **Calendly:** Personal Access Token erzeugen → `CALENDLY_TOKEN`. Im Termintyp die
+   Handynummer als Pflichtfrage (oder SMS-Erinnerung) einstellen, damit die Zuordnung
+   auch ohne gleiche E-Mail klappt. `LEAD_WHATSAPP_TERMIN_URL` = Calendly-Link.
+5. **Migration 0042** ausführen (`scripts/run-migration.mjs`).
+6. Neu bereitstellen, Ergebnis unter `whatsapp` in der Antwort von `/api/meta/sync`
+   bzw. im Netlify-Log `[lead-whatsapp]` ansehen.
+7. **Zuletzt** `LEAD_WHATSAPP_AKTIV=1` setzen.
+
+## Tests
+
+```
+npm run test:whatsapp
+```
+
+Läuft offline mit `node --test` gegen lokale Attrappen (Speicher im Arbeitsspeicher,
+HTTP-Attrappe für seven.io und Calendly auf 127.0.0.1). Keine Datenbank, keine
+echten Aufrufe. Dateien: `tests/lead-whatsapp/`.
+
+## Noch nicht am echten System geprüft
+
+- **Zustellstatus von seven für WhatsApp:** Welche Werte das Journal
+  (`GET /api/journal/outbound?id=…`, Feld `dlr`) liefert, ist nicht dokumentiert.
+  Das CRM wertet tolerant aus (DELIVERED/READ → zugestellt; NOTDELIVERED, FAILED,
+  REJECTED, EXPIRED, UNDELIVERED → fehlgeschlagen; alles andere bleibt offen).
+  Beim ersten echten Versand prüfen (`dlrAuswerten` in `lead-whatsapp.ts`).
+- Ob seven bei `to`/`from` die Nummer ohne „+“ erwartet (so gesendet) und welche
+  Zeichen `foreign_id` erlaubt.
+- **Vorlagen-Freigabe** durch Meta und die tatsächliche Kategorie (Marketing/Utility).
+- Ob der dynamische Vorlagen-Knopf die Lead-ID als Adress-Schluss annimmt.
+- **Calendly-Tarif:** ob der Personal Access Token auf dem gebuchten Tarif die
+  API nutzen darf und ob `tracking.utm_content` beim Buchen über den Knopf ankommt.
+- Antworten auf den **SMS-Ersatz** (z. B. „STOPP“ per SMS) werden nicht ausgewertet;
+  nur STOPP per WhatsApp landet auf der Sperrliste.
+- Die SMS-Ersatz-Texte enthalten Umlaute und sind lang: mehrere SMS-Teile je Nachricht.
