@@ -1,6 +1,7 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { leadWhatsappLauf, smsText, waConfig } from "@/lib/lead-whatsapp";
+import { GSM7, SMS_DANKE, SMS_LINK, anrede, anredeSms, leadWhatsappLauf, smsText, waConfig } from "@/lib/lead-whatsapp";
+import { tagLang, uhrzeit } from "@/lib/berlin-zeit";
 import { Attrappe } from "./attrappe";
 import { Attrappenserver, type Anfrage, type Antwort } from "./server";
 import { umgebung } from "./umgebung";
@@ -242,4 +243,54 @@ test("LEAD_WHATSAPP_KANAL: unbekannter Wert → whatsapp mit Hinweis", async () 
   assert.equal(r.kanal, "whatsapp");
   assert.equal(r.hinweise.length, 1);
   assert.equal(srv.nur("/api/waba/messages").length, 1);
+});
+
+const nurGsm = (t: string) => [...t].filter((z) => !GSM7.has(z));
+
+test("Vorname in SMS nur mit GSM-7-Zeichen", () => {
+  for (const [roh, soll] of [
+    // ü gehört zu GSM-7 und bleibt, nur Ş wird zu S.
+    ["Şükrü", "Sükrü"],
+    ["Şğıçł", "Sgicl"], // ç (klein) ist nicht in GSM-7, nur Ç
+    ["Łukasz", "Lukasz"],
+    ["José", "José"],
+    ["Zoë", "Zoe"],
+    ["Anna 😊", "Anna"],
+    ["😊", "du"],
+    ["Jürgen", "Jürgen"],
+    ["Ðorđe", "Dorde"],
+    ["Yıldız", "Yildiz"],
+    ["Søren Åberg", "Søren Åberg"],
+    ["Meta-Lead", "du"],
+    ["", "du"],
+  ]) {
+    assert.equal(anredeSms(roh), soll, roh);
+    assert.deepEqual(nurGsm(anredeSms(roh)), [], roh);
+  }
+  // WhatsApp-Anrede bleibt unverändert.
+  assert.equal(anrede("Şükrü 😊"), "Şükrü 😊");
+});
+
+test("feste SMS-Texte, Tage und Uhrzeiten liegen ganz in GSM-7", () => {
+  // Platzhalter ({{1}}, {{link}}) werden ersetzt und zählen nicht.
+  const ohnePlatzhalter = (t: string) => t.replace(/\{\{\w+\}\}/g, "");
+  assert.deepEqual(nurGsm(ohnePlatzhalter(SMS_LINK)), []);
+  assert.deepEqual(nurGsm(ohnePlatzhalter(SMS_DANKE)), []);
+  // Jeder Tag eines Jahres (alle Wochentage und Monate, auch „März“) und jede Viertelstunde.
+  for (let t = Date.UTC(2027, 0, 1, 11); t < Date.UTC(2028, 0, 1); t += 86400_000) {
+    assert.deepEqual(nurGsm(tagLang(new Date(t))), [], tagLang(new Date(t)));
+  }
+  assert.equal(tagLang(new Date("2027-03-04T12:00:00Z")), "Donnerstag, 4. März");
+  for (let t = Date.UTC(2027, 0, 1); t < Date.UTC(2027, 0, 2); t += 15 * 60_000) {
+    assert.deepEqual(nurGsm(uhrzeit(new Date(t))), []);
+  }
+});
+
+test("fertige Termin-SMS für „Şükrü“ nur GSM-7 und höchstens 306 Zeichen", () => {
+  const t = smsText("termin_link", ["Şükrü"], URL_ECHT, "1234567890123456")!;
+  assert.ok(t.startsWith("Hey Sükrü, "));
+  assert.deepEqual(nurGsm(t), []);
+  assert.ok(t.length <= 306);
+  const d = smsText("termin_danke", ["Şükrü 😊", "Donnerstag, 3. Dezember", "14:30"], null, "1")!;
+  assert.deepEqual(nurGsm(d), []);
 });

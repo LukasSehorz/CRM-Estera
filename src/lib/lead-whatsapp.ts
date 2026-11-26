@@ -108,9 +108,39 @@ export function anrede(vorname: string | null | undefined): string {
 
 export const SMS_VORNAME_MAX = 20;
 
-/** Anrede für SMS: wie anrede(), aber höchstens SMS_VORNAME_MAX Zeichen. */
+/**
+ * Normaler SMS-Zeichensatz (GSM-7, Grundtabelle ohne Steuerzeichen). Ein einziges Zeichen
+ * außerhalb stellt die ganze SMS auf Unicode um: dann 67 statt 153 Zeichen je Teil.
+ * Die Erweiterungstabelle (€ [ ] { } ~ ^ \ |) zählt doppelt und ist hier bewusst nicht dabei.
+ */
+export const GSM7 = new Set(
+  "@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà",
+);
+
+/** Buchstaben ohne Unicode-Zerlegung, die sich trotzdem sinnvoll zurückführen lassen. */
+const OHNE_ZERLEGUNG: Record<string, string> = { ł: "l", Ł: "L", đ: "d", Đ: "D", ð: "d", Ð: "D", ı: "i" };
+
+/** Nur GSM-7: Erlaubtes bleibt, Akzente auf den Grundbuchstaben, der Rest (Emoji, andere Schriften) fällt weg. */
+export function nurGsm7(text: string): string {
+  let aus = "";
+  for (const z of text) {
+    if (GSM7.has(z)) aus += z;
+    else if (OHNE_ZERLEGUNG[z]) aus += OHNE_ZERLEGUNG[z];
+    else {
+      const grund = z.normalize("NFD").replace(/\p{M}+/gu, "");
+      for (const g of grund) if (GSM7.has(g)) aus += g;
+    }
+  }
+  return aus;
+}
+
+/**
+ * Anrede für SMS: wie anrede(), aber nur GSM-7-Zeichen und höchstens SMS_VORNAME_MAX Zeichen.
+ * Bleibt kein Buchstabe übrig (z. B. nur Emoji): „du“. Die WhatsApp-Anrede bleibt unverändert.
+ */
 export function anredeSms(vorname: string | null | undefined): string {
-  return paramText(anrede(vorname), SMS_VORNAME_MAX) || "du";
+  const v = paramText(nurGsm7(anrede(vorname)), SMS_VORNAME_MAX);
+  return /\p{L}/u.test(v) ? v : "du";
 }
 
 /** Terminlink für den SMS-Ersatz (in der WhatsApp steckt die Adresse in der Vorlage). */
