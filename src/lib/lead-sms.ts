@@ -110,7 +110,10 @@ type SevenAntwort = {
  * Schickt eine SMS an einen Empfänger. Gibt die ID bei seven.io zurück oder den Fehlergrund.
  * Auch für den SMS-Ersatz der Lead-WhatsApp genutzt (src/lib/lead-whatsapp.ts).
  */
-export async function sevenSenden(an: string, text: string): Promise<{ msgId: string | null; fehler: string | null }> {
+export async function sevenSenden(
+  an: string,
+  text: string,
+): Promise<{ msgId: string | null; fehler: string | null; rechte?: boolean }> {
   const key = process.env.SEVEN_API_KEY;
   if (!key) return { msgId: null, fehler: "SEVEN_API_KEY fehlt" };
   try {
@@ -127,7 +130,11 @@ export async function sevenSenden(an: string, text: string): Promise<{ msgId: st
     const m = json.messages?.[0];
     // seven.io meldet Erfolg mit dem Code 100 im Feld „success“.
     if (!res.ok || String(json.success) !== "100" || m?.success === false) {
-      return { msgId: null, fehler: `HTTP ${res.status}, Code ${json.success ?? "?"}${m?.error_text ? `, ${m.error_text}` : ""}` };
+      // rechte: Schlüssel ungültig (900) oder ohne Recht (902) bzw. HTTP 401/403. Nur für die
+      // Lead-SMS (lead-whatsapp.ts) ausgewertet; die Berater-SMS hier ignoriert das Feld.
+      const code = String(json.success ?? "");
+      const rechte = code === "900" || code === "902" || res.status === 401 || res.status === 403;
+      return { msgId: null, fehler: `HTTP ${res.status}, Code ${json.success ?? "?"}${m?.error_text ? `, ${m.error_text}` : ""}`, rechte };
     }
     return { msgId: m?.id != null ? String(m.id) : null, fehler: null };
   } catch (e) {
@@ -178,13 +185,13 @@ async function sendenUndMerken(
   }
 }
 
-const ENDGUELTIG_GESCHEITERT = new Set(["NOTDELIVERED", "REJECTED", "FAILED", "EXPIRED"]);
+export const ENDGUELTIG_GESCHEITERT = new Set(["NOTDELIVERED", "REJECTED", "FAILED", "EXPIRED"]);
 
 /**
  * Fragt bei seven.io den Status ab. null = Abfrage nicht möglich (z. B. fehlt dem
  * Schlüssel das Recht „status“): dann fassen wir nichts an, statt blind neu zu senden.
  */
-async function sevenStatus(ids: string[]): Promise<Map<string, string> | null> {
+export async function sevenStatus(ids: string[]): Promise<Map<string, string> | null> {
   const key = process.env.SEVEN_API_KEY;
   if (!key || ids.length === 0) return new Map();
   try {

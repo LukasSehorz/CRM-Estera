@@ -46,6 +46,53 @@ Das gilt für beide Wege und für den SMS-Ersatz. Leere Liste = niemand.
   erledigt.“). Ohne Calendly-Token geht Weg B sofort.
 - Eingang STOPP: `/api/whatsapp/eingang?schluessel=…` (seven-Webhook `wa_mo`).
 
+## Start ohne WhatsApp Business: Betriebsart SMS
+
+Solange der Kunde kein WhatsApp Business hat, laufen dieselben zwei Wege per **SMS**
+(`LEAD_WHATSAPP_KANAL=sms`). Die Einwilligung im Formular v11 deckt SMS ab.
+
+- Die Entscheidung ist genau dieselbe (`entscheide`): nur mit `LEAD_WHATSAPP_AKTIV=1` und
+  Formular in `LEAD_WHATSAPP_FORMULARE`, 5 bis 10 Minuten nach dem Lead, Altersgrenze,
+  Nachtruhe (Termin-SMS nur 7 bis 22 Uhr), Sperrliste, je Lead und Art höchstens einmal.
+- Statt einer WhatsApp geht direkt eine SMS raus (Zeile `kanal = 'sms'`, erst reserviert,
+  dann gesendet). `/api/waba/messages` wird nie aufgerufen; `LEAD_WHATSAPP_FROM` und das
+  Recht „waba“ sind nicht nötig, nur `SEVEN_API_KEY` (Rechte „sms“, für die Zustellprüfung
+  „status“).
+- Texte: `SMS_LINK` (Terminlink) und `SMS_DANKE` (Dank), siehe „SMS-Ersatz“. Der Vorname wird
+  in jeder SMS auf 20 Zeichen gekürzt.
+- Fehlt `LEAD_WHATSAPP_TERMIN_URL`, geht keine Termin-SMS raus und es wird nichts reserviert
+  (der Lead bleibt offen); der Fehler steht einmal je Lauf im Ergebnis. Dank-SMS gehen weiter.
+- Lehnt seven eine SMS sofort ab: Zeile `fehlgeschlagen`, kein zweiter Versuch. Schlüssel-/
+  Rechtefehler (900/902, HTTP 401/403): Reservierung wird freigegeben, der Lauf stoppt.
+- Zustellprüfung über `/api/status?msg_id=…` (wie bei der Berater-SMS): DELIVERED →
+  zugestellt; NOTDELIVERED/REJECTED/FAILED/EXPIRED → fehlgeschlagen (nur vermerkt, nichts
+  nachgesendet); nach 6 Stunden ohne Ergebnis erledigt.
+- Timeline am Kontakt: „Automatische SMS gesendet: Terminlink“ bzw. „… Terminbestätigung“.
+  Ergebnis: `kanal`, `smsLink`, `smsDanke`.
+- Späterer Wechsel auf `whatsapp`: Wer eine Art schon per SMS bekommen hat, bekommt dieselbe
+  Art nicht noch einmal per WhatsApp (der Dank nach einer späteren Buchung kommt dann per
+  WhatsApp).
+
+Variablen für den Start:
+
+```
+LEAD_WHATSAPP_AKTIV=1
+LEAD_WHATSAPP_KANAL=sms
+LEAD_WHATSAPP_FORMULARE=1804480824148431
+LEAD_WHATSAPP_TERMIN_URL=https://calendly.com/sebastian-meilbeck/vermoegensverwaltung-erstgespraech
+# optional, für die Dank-SMS:
+CALENDLY_TOKEN=…
+CALENDLY_TERMINART=<Event-Type-URI von „Vermögensverwaltung Erstgespräch“>
+```
+
+Ohne `CALENDLY_TOKEN` bekommt jeder Lead die Termin-SMS; eine Dank-SMS gibt es dann nicht,
+weil das CRM von Buchungen nichts weiß. Migration 0042 vorher ausführen (siehe Einrichtung).
+
+**Kosten:** Die Termin-SMS mit dem echten Link ist rund 270 bis 290 Zeichen lang und kostet damit
+**2 SMS-Teile** (höchstens 306 Zeichen, getestet); die Dank-SMS passt meist in 1 bis 2 Teile.
+**Antworten:** Die SMS kommt mit Absenderkennung „ADVIS“; darauf kann niemand antworten.
+Eine STOPP-Antwort per SMS gibt es damit nicht; der Widerruf steht in der Einwilligung.
+
 ## Umgebungsvariablen (Netlify)
 
 | Name | Inhalt |
@@ -63,6 +110,7 @@ Das gilt für beide Wege und für den SMS-Ersatz. Leere Liste = niemand.
 | LEAD_WHATSAPP_WARTEN_MIN | Mindestalter des Leads in Minuten (Standard 5) |
 | LEAD_WHATSAPP_MAX_ALTER_STD | Höchstalter für die erste Nachricht (Standard 12) |
 | LEAD_WHATSAPP_VON / LEAD_WHATSAPP_BIS | Versandfenster Weg B, volle Stunden Berlin (Standard 7 / 22) |
+| LEAD_WHATSAPP_KANAL | `whatsapp` (Standard) oder `sms` (Betriebsart SMS, siehe unten). Unbekannter Wert → `whatsapp`, mit Hinweis im Ergebnis |
 | LEAD_WHATSAPP_SMS_ERSATZ | `1` (Standard) = SMS, wenn die WhatsApp scheitert; sonst aus |
 | CALENDLY_TOKEN | Calendly Personal Access Token; ohne → kein Calendly-Abgleich |
 | CALENDLY_USER_URI | optional, spart den Aufruf `/users/me` |

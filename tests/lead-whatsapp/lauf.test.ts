@@ -173,7 +173,8 @@ test("SMS-Texte: ohne STOPP, Weg B mit 70 Zeichen Link höchstens 306 Zeichen", 
   assert.ok(b.length <= 306, `${b.length} Zeichen`);
   assert.doesNotMatch(b, /STOPP/);
   const a = smsText("termin_danke", [name, "Donnerstag, 3. Dezember", "14:30"], null, id)!;
-  assert.equal(a, `Hey ${name}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.`);
+  // In SMS wird der Vorname auf 20 Zeichen gekürzt.
+  assert.equal(a, `Hey ${name.slice(0, 20).trim()}, hier ist Sebastian von ADVIS Finanz. Danke für deine Terminbuchung: Donnerstag, 3. Dezember um 14:30 Uhr. Ich melde mich vorher noch kurz telefonisch bei dir.`);
   assert.doesNotMatch(a, /STOPP/);
 });
 

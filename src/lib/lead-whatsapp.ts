@@ -38,13 +38,16 @@
  *  LEAD_WHATSAPP_MAX_ALTER_STD  Höchstalter für die erste Nachricht (Standard 12)
  *  LEAD_WHATSAPP_VON / _BIS     Versandfenster Weg B in Berliner Stunden (7 bis 22)
  *  LEAD_WHATSAPP_SMS_ERSATZ     "1" (Standard) = SMS, wenn die WhatsApp scheitert
+ *  LEAD_WHATSAPP_KANAL          "whatsapp" (Standard) oder "sms": Betriebsart SMS für den Start
+ *                               ohne WhatsApp Business (gleiche Entscheidung, SMS statt WhatsApp,
+ *                               /api/waba/messages wird nie aufgerufen)
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalisiereTelefon } from "./telefon";
 import { imFenster, naechstesFenster, tagLang, uhrzeit } from "./berlin-zeit";
 import { calendlyAbgleich, calendlySupabaseSpeicher, type CalendlyErgebnis, type CalendlySpeicher, type CalendlyZustand } from "./calendly";
-import { sevenSenden } from "./lead-sms";
+import { ENDGUELTIG_GESCHEITERT, sevenSenden, sevenStatus } from "./lead-sms";
 
 export type Art = "termin_link" | "termin_danke";
 export type Kanal = "whatsapp" | "sms";
@@ -103,15 +106,25 @@ export function anrede(vorname: string | null | undefined): string {
   return !v || v === "Meta-Lead" ? "du" : v;
 }
 
+export const SMS_VORNAME_MAX = 20;
+
+/** Anrede für SMS: wie anrede(), aber höchstens SMS_VORNAME_MAX Zeichen. */
+export function anredeSms(vorname: string | null | undefined): string {
+  return paramText(anrede(vorname), SMS_VORNAME_MAX) || "du";
+}
+
 /** Terminlink für den SMS-Ersatz (in der WhatsApp steckt die Adresse in der Vorlage). */
 export function terminLink(basis: string, metaLeadId: string): string {
   return `${basis}${basis.includes("?") ? "&" : "?"}utm_content=${encodeURIComponent(metaLeadId)}`;
 }
 
 export function smsText(art: Art, parameter: string[], terminUrl: string | null, metaLeadId: string): string | null {
-  if (art === "termin_danke") return fuelle(SMS_DANKE, parameter);
+  // Vorname in SMS höchstens SMS_VORNAME_MAX Zeichen: so bleibt die Termin-SMS mit dem echten
+  // Link (103 Zeichen) in zwei SMS-Teilen (306 Zeichen).
+  const werte = [anredeSms(parameter[0]), ...parameter.slice(1)];
+  if (art === "termin_danke") return fuelle(SMS_DANKE, werte);
   if (!terminUrl) return null;
-  return fuelle(SMS_LINK, parameter).replace("{{link}}", terminLink(terminUrl, metaLeadId));
+  return fuelle(SMS_LINK, werte).replace("{{link}}", terminLink(terminUrl, metaLeadId));
 }
 
 // ---------------------------------------------------------------------
@@ -131,6 +144,10 @@ export type WaConfig = {
   von: number;
   bis: number;
   smsErsatz: boolean;
+  /** Betriebsart: WhatsApp (mit SMS-Ersatz) oder nur SMS. */
+  kanal: Kanal;
+  /** Unbekannter Wert in LEAD_WHATSAPP_KANAL: Hinweistext, sonst null. */
+  kanalWarnung: string | null;
 };
 
 function zahl(v: string | undefined, standard: number): number {
@@ -157,7 +174,15 @@ export function waConfig(env: Record<string, string | undefined> = process.env):
     von: zahl(env.LEAD_WHATSAPP_VON, 7),
     bis: zahl(env.LEAD_WHATSAPP_BIS, 22),
     smsErsatz: (env.LEAD_WHATSAPP_SMS_ERSATZ ?? "1") === "1",
+    ...kanalAus(env.LEAD_WHATSAPP_KANAL),
   };
+}
+
+function kanalAus(roh: string | undefined): { kanal: Kanal; kanalWarnung: string | null } {
+  const v = (roh ?? "").trim().toLowerCase();
+  if (v === "sms") return { kanal: "sms", kanalWarnung: null };
+  if (v === "" || v === "whatsapp") return { kanal: "whatsapp", kanalWarnung: null };
+  return { kanal: "whatsapp", kanalWarnung: `LEAD_WHATSAPP_KANAL="${roh}" unbekannt, es gilt whatsapp.` };
 }
 
 // ---------------------------------------------------------------------
@@ -430,14 +455,21 @@ export type LaufSpeicher = { wa: WhatsappSpeicher; calendly: CalendlySpeicher };
 
 export type WaLaufErgebnis = {
   aktiv: boolean;
+  /** Betriebsart dieses Laufs. */
+  kanal: Kanal;
   calendly: CalendlyErgebnis | null;
   geprueft: number;
   gesendetLink: number;
   gesendetDanke: number;
   smsErsatz: number;
+  /** Betriebsart sms: gesendete Termin-SMS bzw. Dank-SMS. */
+  smsLink: number;
+  smsDanke: number;
   uebersprungen: number;
   zugestellt: number;
   fehler: string[];
+  /** Hinweise ohne Fehler (z. B. unbekannter Wert in LEAD_WHATSAPP_KANAL). */
+  hinweise: string[];
 };
 
 const ARTNAME: Record<Art, string> = { termin_link: "Terminlink", termin_danke: "Terminbestätigung" };
@@ -454,6 +486,8 @@ type Kontext = {
   sendungen: number;
   /** Schlüssel-/Rechtefehler in diesem Lauf: keine weiteren WhatsApp versuchen. */
   waGestoppt: boolean;
+  /** Betriebsart sms: Fehlen der Termin-URL nur einmal je Lauf melden. */
+  terminUrlGemeldet: boolean;
 };
 
 /** SMS-Ersatz für eine gescheiterte WhatsApp (Zeile kanal whatsapp, status fehlgeschlagen). */
@@ -578,6 +612,68 @@ async function senden(
   await ersatzSms(k, zeile, kontakt, false);
 }
 
+/**
+ * Betriebsart sms: dieselbe Nachricht direkt als SMS (kein WhatsApp-Versuch). Erst reservieren
+ * (kanal sms), dann senden. Sofortige Ablehnung: fehlgeschlagen, kein zweiter Versuch.
+ * Schlüssel-/Rechtefehler: Reservierung freigeben, Lauf stoppen (wie bei WhatsApp).
+ */
+async function sendenSms(
+  k: Kontext,
+  kontakt: WaKontakt,
+  art: Art,
+  nummer: string,
+  buchung: WaBuchung | null,
+) {
+  const parameter =
+    art === "termin_danke" && buchung
+      ? [anredeSms(kontakt.vorname), tagLang(new Date(buchung.start_time)), uhrzeit(new Date(buchung.start_time))]
+      : [anredeSms(kontakt.vorname)];
+  const text = smsText(art, parameter, k.c.terminUrl, kontakt.meta_lead_id);
+  if (!text) {
+    // Ohne Termin-URL keine Termin-SMS. Keine Reservierung: der Lead bleibt für später offen.
+    if (!k.terminUrlGemeldet) {
+      k.terminUrlGemeldet = true;
+      k.erg.fehler.push("LEAD_WHATSAPP_TERMIN_URL fehlt: Termin-SMS nicht gesendet (Dank-SMS gehen weiter).");
+    }
+    return;
+  }
+  const id = await k.sp.reservieren({
+    contact_id: kontakt.id,
+    meta_lead_id: kontakt.meta_lead_id,
+    art,
+    kanal: "sms",
+    empfaenger: nummer,
+    vorlage: null,
+    parameter,
+    msg_id: null,
+    status: "reserviert",
+    grund: null,
+    anbieter_status: null,
+    erledigt: false,
+  });
+  if (!id) return;
+  k.sendungen++;
+  const r = await sevenSenden(nummer, text);
+  if (r.fehler && r.rechte) {
+    await k.sp.freigeben(id);
+    k.waGestoppt = true;
+    console.error("[lead-whatsapp] seven lehnt den Schlüssel ab, SMS für diesen Lauf gestoppt:", r.fehler);
+    k.erg.fehler.push(`SMS gestoppt (Schlüssel/Rechte bei seven): ${r.fehler}`);
+    return;
+  }
+  if (r.fehler) {
+    console.error("[lead-whatsapp] SMS abgelehnt:", r.fehler, `Lead ${kontakt.meta_lead_id}`);
+    k.erg.fehler.push(`${kontakt.meta_lead_id}: SMS ${r.fehler}`);
+    await k.sp.aendern(id, { status: "fehlgeschlagen", grund: r.fehler.slice(0, 300), erledigt: true });
+    return;
+  }
+  // Ohne ID lässt sich die Zustellung nicht prüfen: dann gleich als erledigt führen.
+  await k.sp.aendern(id, { status: "gesendet", msg_id: r.msgId, erledigt: !r.msgId });
+  if (art === "termin_link") k.erg.smsLink++;
+  else k.erg.smsDanke++;
+  await k.sp.timeline(kontakt.id, `Automatische SMS gesendet: ${ARTNAME[art]}`);
+}
+
 /** Zustellung prüfen, hängende Reservierungen schließen, ausstehenden SMS-Ersatz senden. */
 async function nachfassen(k: Kontext) {
   const offen = await k.sp.offeneZeilen(new Date(k.jetzt.getTime() - 2 * ERSATZ_STUNDEN * 3600_000).toISOString());
@@ -589,8 +685,34 @@ async function nachfassen(k: Kontext) {
   const gesperrt = await k.sp.gesperrt([...new Set(nummern)]);
   let pruefungen = 0;
 
+  // Betriebsart sms: offene SMS mit ID (gesendet, erledigt = false). SMS-Ersatz-Zeilen sind
+  // immer gleich erledigt und tauchen hier nicht auf.
+  const smsOffen = offen.filter(
+    (z) => z.kanal === "sms" && z.status === "gesendet" && z.msg_id &&
+      k.jetzt.getTime() - new Date(z.created_at).getTime() <= PRUEFEN_STUNDEN * 3600_000,
+  );
+  const smsStatus = smsOffen.length ? await sevenStatus(smsOffen.map((z) => z.msg_id!)) : new Map<string, string>();
+
   for (const z of offen) {
     const alterMin = (k.jetzt.getTime() - new Date(z.created_at).getTime()) / 60_000;
+    if (z.kanal === "sms" && z.status === "gesendet") {
+      if (!z.msg_id || alterMin > PRUEFEN_STUNDEN * 60) {
+        await k.sp.aendern(z.id, { erledigt: true });
+        continue;
+      }
+      // null = Status nicht abfragbar (Recht „status“ fehlt?): nichts ändern.
+      const st = smsStatus?.get(z.msg_id);
+      if (st === "DELIVERED") {
+        await k.sp.aendern(z.id, { status: "zugestellt", anbieter_status: st, erledigt: true });
+        k.erg.zugestellt++;
+      } else if (st && ENDGUELTIG_GESCHEITERT.has(st)) {
+        // Nur vermerken, nichts nachsenden (keine Doppel-SMS an Leads).
+        await k.sp.aendern(z.id, { status: "fehlgeschlagen", anbieter_status: st, grund: anhaengen(z.grund, `nicht zugestellt (${st})`), erledigt: true });
+      } else if (st && st !== z.anbieter_status) {
+        await k.sp.aendern(z.id, { anbieter_status: st });
+      }
+      continue;
+    }
     if (z.kanal !== "whatsapp") {
       // SMS-Zeilen werden nicht nachverfolgt; offen nur, wenn der Lauf mittendrin abbrach.
       if (alterMin >= RESERVIERUNG_HAENGT_MIN) {
@@ -652,14 +774,18 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
   const c = waConfig();
   const erg: WaLaufErgebnis = {
     aktiv: c.aktiv,
+    kanal: c.kanal,
     calendly: null,
     geprueft: 0,
     gesendetLink: 0,
     gesendetDanke: 0,
     smsErsatz: 0,
+    smsLink: 0,
+    smsDanke: 0,
     uebersprungen: 0,
     zugestellt: 0,
     fehler: [],
+    hinweise: c.kanalWarnung ? [c.kanalWarnung] : [],
   };
   let sp: LaufSpeicher;
   try {
@@ -687,12 +813,14 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
   }
 
   if (!c.aktiv || c.formulare.size === 0) return erg;
-  if (!process.env.SEVEN_API_KEY || !c.from) {
+  // Betriebsart sms braucht nur den Schlüssel (kein Absender, kein Recht „waba“).
+  if (!process.env.SEVEN_API_KEY || (c.kanal === "whatsapp" && !c.from)) {
     erg.fehler.push("LEAD_WHATSAPP_AKTIV=1, aber SEVEN_API_KEY oder LEAD_WHATSAPP_FROM fehlt.");
     return erg;
   }
 
-  const k: Kontext = { sp: sp.wa, c, jetzt, erg, sendungen: 0, waGestoppt: false };
+  const k: Kontext = { sp: sp.wa, c, jetzt, erg, sendungen: 0, waGestoppt: false, terminUrlGemeldet: false };
+  const sende = c.kanal === "sms" ? sendenSms : senden;
   try {
     await nachfassen(k);
   } catch (e) {
@@ -732,15 +860,15 @@ export async function leadWhatsappLauf(speicher?: LaufSpeicher, jetzt = new Date
         config: c,
       });
       try {
-        if (d.aktion === "link" && nummer) await senden(k, kontakt, "termin_link", nummer, null);
-        else if (d.aktion === "danke" && nummer) await senden(k, kontakt, "termin_danke", nummer, buchung);
+        if (d.aktion === "link" && nummer) await sende(k, kontakt, "termin_link", nummer, null);
+        else if (d.aktion === "danke" && nummer) await sende(k, kontakt, "termin_danke", nummer, buchung);
         else if (d.ueberspringen?.length) {
           for (const art of d.ueberspringen) {
             const id = await sp.wa.reservieren({
               contact_id: kontakt.id,
               meta_lead_id: kontakt.meta_lead_id,
               art,
-              kanal: "whatsapp",
+              kanal: c.kanal,
               empfaenger: nummer,
               vorlage: null,
               parameter: null,
